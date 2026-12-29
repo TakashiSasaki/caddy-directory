@@ -18,13 +18,46 @@ CADDY = shutil.which("caddy")
 
 @unittest.skipUnless(CADDY, "Caddy unavailable for local Caddyfile adapter test")
 class AdaptedRoutes(unittest.TestCase):
-    def check_site(self, directives, expect):
+    def check_site(self, directives, expect, *, allow_restricted=False):
         text = "synthetic" + feed.DOMAIN + " {\n" + directives + "\n}\n"
         with tempfile.TemporaryDirectory() as tmp:
             output = subprocess.run([CADDY, "adapt", "--adapter", "caddyfile", "--config", "/dev/stdin"],
                                     input=text.encode(), capture_output=True, cwd=tmp, check=True, timeout=10)
-        self.assertEqual(set(discovery.candidates(json.loads(output.stdout))),
+        self.assertEqual(set(discovery.candidates(json.loads(output.stdout), allow_restricted=allow_restricted)),
                          {"synthetic"} if expect else set())
+
+    def test_separate_landing_with_protected_endpoint(self):
+        config = """log_skip /mcp
+handle /private/* {
+  reverse_proxy unix//run/demo/service.sock
+}
+handle /mcp {
+  route {
+    @denied not remote_ip 127.0.0.1
+    respond @denied 403
+    @browser header Origin *
+    respond @browser 403
+    reverse_proxy unix//run/demo/service.sock
+  }
+}
+@landing {
+  path / /style.css
+  method GET HEAD
+}
+handle @landing {
+  root * /example
+  header X-Caddy-Directory-MCP restricted
+  file_server
+}
+handle {
+  respond 404
+}"""
+        self.check_site(config, True, allow_restricted=True)
+        self.check_site(config, False)
+        self.check_site(config.replace("header X-Caddy-Directory-MCP restricted", ""),
+                        False, allow_restricted=True)
+        self.check_site(config.replace("method GET HEAD", "method GET HEAD\n  remote_ip 127.0.0.1"),
+                        False, allow_restricted=True)
 
     def test_directives_and_handles(self):
         self.check_site("""root * /example

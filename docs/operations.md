@@ -145,3 +145,26 @@ The page must be a small UTF-8 HTML document with a title, a visible heading and
 An MCP title and a visible `/mcp` endpoint can qualify without the public marker. To opt a candidate out, set `<meta name="caddy-directory" content="private">` or send `X-Caddy-Directory: private` on its root response. Redirects, cookies, login forms, `noindex` and private cache directives also disqualify a page. These checks govern automatic additions. Manually configured entries must be reviewed separately.
 
 Catalog snapshots last 30 seconds. A changed route invalidates the page decision on the next catalog refresh. An unchanged route can reuse a positive page decision for up to five minutes. An unavailable configuration falls back to the reviewed list with a warning. Previews have their own daily cache. Previously distributed pages or images may survive in browser storage.
+
+### Protected MCP with a public guide
+
+In automatic inventory mode, a public guide can appear as **自動検出** with **接続制限** even when its MCP proxy denies some requests or shares a backend with another name. Only enable this for a hostname, guide, preview and exact `/mcp` URL you intend to publish.
+
+1. Keep the existing access checks and exact `handle /mcp` branch. It must end with one local static upstream. Conditional 401 and 403 responses are permitted inside this branch. Keep any private subtrees disjoint from the guide, its files and `/mcp`.
+2. Add the following branch inside the same HTTPS site before the final 404. Limit the directory to public files. Set the response header within this branch.
+
+```caddyfile
+@guide {
+    method GET HEAD
+    path / /style.css
+}
+handle @guide {
+    root * /srv/public-guide
+    header X-Caddy-Directory-MCP restricted
+    file_server
+}
+```
+
+3. Include `<meta name="caddy-directory" content="public">`, a title containing MCP, a visible heading and visible text documenting `/mcp` on the root page. The guide must be readable without authentication.
+
+The saved and active HTTP configurations must match. The header declares the intended listing policy. It does not enforce access control. The directory requests the public page and its approved preview stylesheets without making an MCP call. An unmarked alias stays subject to the default shared-backend exclusion, and the backend still counts once in the inventory. To withdraw the guide, set its HTML marker to `private`. Previously cached copies may remain.

@@ -462,3 +462,70 @@ class AutomaticInventory(unittest.TestCase):
         self.assertTrue(result.verified)
         self.assertFalse(result.additions or result.pages)
         self.assertIn(TARGET, result.targets)
+
+    def protected_site(self):
+        self.routes[-1]["handle"] = [proxy(TARGET)]
+        self.routes[-2] = candidate()
+        routes = self.routes[-2]["handle"][0]["routes"]
+        guarded = [{"match": [{"not": [{"remote_ip": {"ranges": ["127.0.0.1"]}}]}],
+                    "handle": [{"handler": "static_response", "status_code": 403}]},
+                   {"handle": [proxy(TARGET)]}]
+        routes[1] = {"match": [{"path": ["/mcp"]}],
+                     "handle": [{"handler": "subroute", "routes": guarded}]}
+        files = routes[2]["handle"][0]["routes"]
+        marker = {"X-Caddy-Directory-Mcp": ["restricted"]}
+        files.insert(1, {"handle": [{"handler": "headers", "response": {"set": marker}}]})
+        routes[-1] = {"handle": [{"handler": "static_response", "status_code": 404}]}
+        routes.insert(1, {"match": [{"path": ["/private/*"]}], "handle": [proxy(TARGET)]})
+        self.fetch.return_value = PAGE.replace(
+            b"<head>", b'<head><meta name="caddy-directory" content="public">')
+        return routes, guarded, files, marker
+
+    def test_explicit_page_on_shared_mcp_is_scoped_to_one_host(self):
+        _, _, _, marker = self.protected_site()
+        result = self.reload()
+        self.fetch.assert_called_once_with("demo")
+        self.assertTrue(result.verified and result.configuration_matches)
+        self.assertEqual(result.additions, {"demo": [("", "MCP", "DEMO（接続制限）", "/mcp")]})
+        self.assertEqual(result.pages["demo"]["styles"], ["/style.css"])
+        self.assertEqual(result.targets.count(TARGET), 1)
+        for secret in (TARGET, "identity" + feed.DOMAIN, "/private/", "127.0.0.1"):
+            self.assertNotIn(secret.encode(), result.html())
+        marker.clear()
+        self.now += discovery.WINDOW
+        self.assertFalse(self.source.read().available)
+        self.assertFalse(self.reload().pages)
+        self.fetch.assert_called_once()
+
+    def test_protected_mcp_requires_matching_document_and_saved_source(self):
+        self.protected_site()
+        page = self.fetch.return_value
+        self.assertNotIn("demo", discovery.candidates(self.config))
+        for raw in (PAGE, page.replace(b"MCP", b"Guide"), page.replace(b"/mcp", b"/private/mcp"),
+                    page.replace(b"public", b"private"), page.replace(b"<h1>", b"<form><h1>")):
+            with self.subTest(raw=raw):
+                self.fetch.return_value = raw
+                self.assertFalse(self.reload().pages)
+        self.assertEqual(self.fetch.call_count, 5)
+
+    def test_ambiguous_protected_mcp_is_never_fetched(self):
+        for change in (
+            lambda: marker.update({"X-Caddy-Directory-Mcp": ["other"]}),
+            lambda: routes[3]["match"][0].update(remote_ip={"ranges": ["127.0.0.1"]}),
+            lambda: files[-1]["handle"][0].update(pass_thru=True),
+            lambda: routes[1]["match"][0].update(path=["/*"]),
+            lambda: routes[1]["match"][0].update(path=["/style.css"]),
+            lambda: routes[1]["match"][0].update(path=["/MCP"]),
+            lambda: routes[2]["match"][0].update(method=["GET"]),
+            lambda: routes.pop(2),
+            lambda: routes.insert(1, deepcopy(routes[2])),
+            lambda: guarded[0].update(handle=[proxy(TARGET)]),
+            lambda: guarded[-1].update(handle=[proxy("outside.example.org:9000")]),
+            lambda: guarded[-1]["handle"][0].update(upstreams=[{"dial": TARGET}] * 2),
+            lambda: routes.insert(0, routes.pop()),
+        ):
+            with self.subTest(change=change):
+                routes, guarded, files, marker = self.protected_site()
+                change()
+                self.assertFalse(self.reload().pages)
+                self.fetch.assert_not_called()

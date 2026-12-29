@@ -32,6 +32,8 @@ The installable app keeps the last public directory searchable offline. Live sta
 2. It requests only the root page through local Caddy with the candidate hostname and TLS verification. An MCP page must document `/mcp` and identify itself in the title. An explicit public marker also supports documented `/api/status` or `/status.json` routes.
 3. Accepted names appear with **自動検出**. Inventory checks also cover private routes and services without a public landing page. Their addresses stay private.
 
+Running a protected MCP server with a public guide? The [restricted MCP opt-in](docs/operations.md#protected-mcp-with-a-public-guide) lets the directory show the guide and its documented `/mcp` without listing other hosts or paths on the same backend.
+
 Discovery runs on demand. The catalog is cached for 30 seconds and accepted pages for up to five minutes. The [deployment guide](docs/operations.md) describes opt-out, caching, limitations and the checks to run before giving the page a public audience.
 
 ## Use your own configuration

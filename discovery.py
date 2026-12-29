@@ -49,7 +49,7 @@ def exact_host(route):
     return None
 
 
-def branches(route, depth=0):
+def branches(route, depth=0, *, allow_denials=False):
     """Walk only request handlers. Response interceptors and error routes are not sites."""
     if depth > 12:
         raise ValueError("Deep route nesting")
@@ -59,11 +59,93 @@ def branches(route, depth=0):
         else:
             for branch in h.get("routes", ()):
                 if branch.get("match"):
+                    # Only on an explicitly declared MCP path. A conditional
+                    # rejection cannot switch the request to a different target.
+                    if (allow_denials and len(branch["handle"]) == 1
+                            and branch["handle"][0].get("handler") == "static_response"
+                            and branch["handle"][0].get("status_code") in (401, 403)):
+                        continue
                     raise ValueError("Unresolved nested matcher")
-                yield from branches(branch, depth + 1)
+                yield from branches(branch, depth + 1, allow_denials=allow_denials)
 
 
-def public_routes(route):
+@dataclass(frozen=True)
+class PublicRoutes:
+    static: set
+    destinations: dict
+    non_files: set
+    restricted: bool = False
+
+
+def local_target(proxy):
+    if "dynamic_upstreams" in proxy or len(proxy.get("upstreams", [])) != 1:
+        return None
+    dial = proxy["upstreams"][0]["dial"]
+    return dial if DIAL.fullmatch(dial) and ".." not in dial else None
+
+
+def declared_landing(routes):
+    """An operator can opt in a public file branch next to a protected /mcp."""
+    for branch in routes:
+        matches = branch.get("match", [])
+        if len(matches) != 1 or "/" not in matches[0].get("path", []):
+            continue
+        handlers = list(branches(branch))
+        markers = [v for h in handlers if h["handler"] == "headers"
+                   for k, v in h.get("response", {}).get("set", {}).items()
+                   if k.lower() == "x-caddy-directory-mcp"]
+        if not markers:
+            continue
+        match = matches[0]
+        paths = match["path"]
+        if (markers != [["restricted"]] or set(match) != {"method", "path"}
+                or set(match["method"]) != {"GET", "HEAD"} or not isinstance(paths, list)
+                or not all(settings.path(p) and p.lower() == p and p != "/mcp" for p in paths)
+                or any(h["handler"] not in SAFE_HANDLERS for h in handlers[:-1])
+                or handlers[-1]["handler"] != "file_server" or handlers[-1].get("pass_thru")):
+            raise ValueError("Ambiguous public file declaration")
+        return branch, set(paths)
+    return None
+
+
+def restricted_mcp(routes, landing, files):
+    """Project only the explicitly documented path, never other paths on its socket."""
+    dial = None
+    for branch in routes:
+        if branch is landing:
+            continue
+        matches = branch.get("match") or [{}]
+        if len(matches) != 1 or set(matches[0]) - {"path"}:
+            return None
+        paths = matches[0].get("path", [])
+        if matches[0]:
+            if not isinstance(paths, list) or not paths:
+                return None
+            # Ignore separate exact paths and literal subtrees only when
+            # they cannot affect the static files or the declared endpoint.
+            if not all(settings.path(p.removesuffix("*") if p.endswith("/*") else p)
+                       and p.lower() == p for p in paths):
+                return None
+            if not any(fnmatchcase(p, pat) for pat in paths for p in files | {"/mcp"}):
+                continue
+        handlers = list(branches(branch, allow_denials=paths == ["/mcp"]))
+        if all(h["handler"] in SAFE_HANDLERS for h in handlers):
+            continue
+        if (not paths and dial and branch is routes[-1]
+                and len(handlers) == 1 and handlers[0]["handler"] == "static_response"
+                and handlers[0].get("status_code") == 404):
+            continue
+        if (paths != ["/mcp"] or dial or handlers[-1]["handler"] != "reverse_proxy"
+                or any(h["handler"] not in SAFE_HANDLERS for h in handlers[:-1])):
+            return None
+        dial = local_target(handlers[-1])
+        if not dial:
+            return None
+    if dial:
+        return PublicRoutes(files, {"/mcp": dial}, set(), restricted=True)
+
+
+def public_routes(route, *, allow_restricted=False):
     # Accepted shape: exact HTTPS host, one subroute, path/method branches.
     # In particular, never infer public access from HTTP 200 on loopback.
     if route.get("terminal") is not True or len(route["handle"]) != 1:
@@ -71,6 +153,9 @@ def public_routes(route):
     outer = route["handle"][0]
     if outer.get("handler") != "subroute":
         return None
+    declaration = declared_landing(outer["routes"])
+    if declaration:
+        return restricted_mcp(outer["routes"], *declaration) if allow_restricted else None
     static, public, destinations = set(), False, {}
     shadowed, non_files = set(), set()
     for branch in outer["routes"]:
@@ -120,11 +205,8 @@ def public_routes(route):
             if (set(types) - (SAFE_HANDLERS | {"reverse_proxy"}) or types.count("reverse_proxy") != 1
                     or "/" in paths or any("*" in p for p in paths)):
                 return None
-            proxy = handlers[types.index("reverse_proxy")]
-            if proxy.get("dynamic_upstreams") or len(proxy.get("upstreams", [])) != 1:
-                return None
-            dial = proxy["upstreams"][0]["dial"]
-            if not DIAL.fullmatch(dial) or ".." in dial:
+            dial = local_target(handlers[types.index("reverse_proxy")])
+            if not dial:
                 return None
             if "GET" in methods:
                 non_files.update(paths)
@@ -145,10 +227,10 @@ def public_routes(route):
         non_files.update(paths)
     if not public or not destinations:
         return None
-    return static - (non_files - {"/*"}), destinations, non_files - {"/*"}
+    return PublicRoutes(static - (non_files - {"/*"}), destinations, non_files - {"/*"})
 
 
-def candidates(config):
+def candidates(config, *, allow_restricted=False):
     servers = config["apps"]["http"]["servers"]
     result = {}
     https = [s for s in servers.values() if any(
@@ -179,7 +261,7 @@ def candidates(config):
             if label in build.SITES:
                 continue
             try:
-                spec = public_routes(route)
+                spec = public_routes(route, allow_restricted=allow_restricted)
                 if spec:
                     result[label] = (server, spec)
             except IGNORED:
@@ -188,13 +270,17 @@ def candidates(config):
 
 
 def recognize(label, spec, raw):
-    static, destinations, non_files = spec
+    static, destinations, non_files = spec.static, spec.destinations, spec.non_files
     page = feed.Landing(raw)
     mcp = re.search(r"(?i)\bMCP\b", page.title)
+    if spec.restricted and not (page.explicit and mcp):
+        return None
     if not (page.explicit or (mcp and "/mcp" in destinations and page.documents("/mcp", label))):
         return None
     # Derive a display name from the approved subdomain, never from untrusted HTML.
     name = label.upper() if len(label) <= 4 else label.replace("-", " ").title()
+    if spec.restricted:
+        name += "（接続制限）"
     paths = [p for p in CLASSES if p in destinations and
              (p == "/mcp" and mcp or page.explicit) and page.documents(p, label)]
     rows, addresses = [], []
@@ -307,7 +393,7 @@ class Catalog:
             uses = Counter(dial for _, dial in configured)
             reserved = {dial for host, dial in configured
                         if host in self.scope["hosts"] or uses[dial] > 1}
-        found = candidates(config)
+        found = candidates(config, allow_restricted=configured is not None)
         if len(found) + len(build.SITES) > MAX_HOSTS:
             raise ValueError("Too many sites")
         labels = sorted(found)
@@ -334,7 +420,9 @@ class Catalog:
         additions, pages, extra = {}, {}, []
         logs = list(self.scope["logs"])
         for label, (_, _, (rows, addresses, public)) in self.cache.items():
-            if set(addresses) & reserved:
+            # Sharing never implies consent. Only the declaring host can
+            # publish its own /mcp after the saved config and page agree.
+            if set(addresses) & reserved and not found[label][1].restricted:
                 continue
             additions[label] = rows
             pages[label] = public
