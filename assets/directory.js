@@ -71,6 +71,7 @@
     });
   }
 
+  if (!$("preview-note")) return;
   const viewer = $("viewer");
   const thumbnails = [...document.querySelectorAll("a.thumb")];
   let records = {};

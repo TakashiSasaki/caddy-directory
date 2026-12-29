@@ -1,0 +1,17 @@
+{
+  "domain": "example.test",
+  "directory": "directory",
+  "previews": false,
+  "caddyfile": {
+    "binary": "/usr/bin/caddy",
+    "path": "/etc/caddy/Caddyfile"
+  },
+  "sites": {
+    "directory": {
+      "services": [
+        {"id": "health", "kind": "API", "name": "Status", "path": "/status.json"},
+        {"id": "dns", "kind": "API", "name": "DNS", "path": "/dns.json"}
+      ]
+    }
+  }
+}

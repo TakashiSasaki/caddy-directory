@@ -1,0 +1,15 @@
+# Adapt the hostnames and user ID. Install only reviewed public guide files.
+# This example uses OAuth for /mcp and a separate token for the alpha board.
+threadpaste.example.test {
+	import /opt/threadpaste/deploy/admin-all.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
+	# Omit the next import if no board-specific token is configured.
+	import /opt/threadpaste/deploy/admin.caddy /etc/threadpaste/allowed.caddy /run/user/1000/threadpaste-admin/mcp.sock
+	import /opt/threadpaste/deploy/landing.caddy /opt/threadpaste/landing
+	handle {
+		respond 404
+	}
+}
+
+alpha.example.test {
+	import /opt/threadpaste/deploy/web.caddy /run/threadpaste-web-bbs/web.sock
+}

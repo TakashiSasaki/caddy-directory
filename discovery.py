@@ -230,16 +230,22 @@ def public_routes(route, *, allow_restricted=False):
     return PublicRoutes(static - (non_files - {"/*"}), destinations, non_files - {"/*"})
 
 
-def candidates(config, *, allow_restricted=False):
+def candidates(config, *, allow_restricted=False, skipped=None):
+    # Keep operator diagnostics separate from the public directory and feed.
+    # None records a barrier affecting every as-yet unexamined label.
+    if skipped is None:
+        skipped = {}
     servers = config["apps"]["http"]["servers"]
     result = {}
     https = [s for s in servers.values() if any(
         name.endswith(":443") for name in s.get("listen", ()))]
     if len(https) != 1:
+        skipped[None] = "listener"
         return result
     for server in https:
         if (":443" not in server.get("listen", ()) or
                 any("client_authentication" in p for p in server.get("tls_connection_policies", ()))):
+            skipped[None] = "listener"
             return result
         seen = set()
         for route in server.get("routes", []):
@@ -253,8 +259,10 @@ def candidates(config, *, allow_restricted=False):
                     continue
                 # A catchall, wildcard or a second host matcher can change which
                 # of the later routes actually handles a request.
+                skipped[None] = "ambiguous_route"
                 break
             if label in seen:
+                skipped[label] = "duplicate"
                 result.pop(label, None)
                 continue
             seen.add(label)
@@ -262,10 +270,12 @@ def candidates(config, *, allow_restricted=False):
                 continue
             try:
                 spec = public_routes(route, allow_restricted=allow_restricted)
-                if spec:
-                    result[label] = (server, spec)
             except IGNORED:
-                continue
+                spec = None
+            if spec:
+                result[label] = (server, spec)
+            else:
+                skipped[label] = "route_shape"
     return result
 
 
@@ -273,10 +283,12 @@ def recognize(label, spec, raw):
     static, destinations, non_files = spec.static, spec.destinations, spec.non_files
     page = feed.Landing(raw)
     mcp = re.search(r"(?i)\bMCP\b", page.title)
-    if spec.restricted and not (page.explicit and mcp):
-        return None
-    if not (page.explicit or (mcp and "/mcp" in destinations and page.documents("/mcp", label))):
-        return None
+    if spec.restricted and not page.explicit:
+        raise feed.Rejected("consent")
+    if (spec.restricted or not page.explicit) and not mcp:
+        raise feed.Rejected("mcp_title")
+    if not page.explicit and not ("/mcp" in destinations and page.documents("/mcp", label)):
+        raise feed.Rejected("endpoint")
     # Derive a display name from the approved subdomain, never from untrusted HTML.
     name = label.upper() if len(label) <= 4 else label.replace("-", " ").title()
     if spec.restricted:
@@ -290,7 +302,7 @@ def recognize(label, spec, raw):
             addresses.append(target)
             rows.append(("", CLASSES[path], name, path))
     if not rows:
-        return None
+        raise feed.Rejected("endpoint")
     styles = [p for p in page.styles if p not in non_files and (p in static or "/*" in static)]
     return rows, addresses, {"styles": styles, "digest": page.digest}
 
@@ -380,25 +392,69 @@ class Catalog:
                                          automatic_inventory=self.saved is not None)
             return self.current
 
-    def discover(self, config, now):
+    def _plan(self, config, skipped=None):
         configured = None
         reserved = set(self.scope["upstreams"])
         if self.saved is not None:
             # Neither this comparison nor the runtime address check depends
             # on whether an endpoint is eligible for public display.
             if self.saved() != caddy_source.fingerprint(config):
-                self.cache.clear()
-                return Directory(now, {}, {}, tuple(self.scope["logs"]), (),
-                                 False, False, configuration_matches=False, automatic_inventory=True)
+                return None
             configured = build.inventory(config, complete=True)
             # Another host's use of the same backend may be access-controlled.
             # Keep shared dials in the totals without inferring a public alias.
             uses = Counter(dial for _, dial in configured)
             reserved = {dial for host, dial in configured
                         if host in self.scope["hosts"] or uses[dial] > 1}
-        found = candidates(config, allow_restricted=configured is not None)
+        found = candidates(config, allow_restricted=configured is not None, skipped=skipped)
         if len(found) + len(build.SITES) > MAX_HOSTS:
             raise ValueError("Too many sites")
+        return configured, reserved, found
+
+    @staticmethod
+    def _shared(spec, addresses, reserved):
+        return bool(set(addresses) & reserved) and not spec.restricted
+
+    def explain(self, label):
+        """Fresh operator check of one label. Do not touch the cache or emit raw data."""
+        if not feed.LABEL.fullmatch(label) or label.startswith("xn--"):
+            raise ValueError("Expected one lowercase site label")
+        skipped = {}
+        try:
+            plan = self._plan(self.config(), skipped)
+        except IGNORED:
+            return "inventory_unavailable"
+        if plan is None:
+            return "config_mismatch"
+        if label in build.SITES:
+            return "manual"
+        _, reserved, found = plan
+        if label not in found:
+            return skipped.get(label, skipped.get(None, "not_found"))
+        _, spec = found[label]
+        try:
+            raw = self.fetch(label)
+        except feed.Rejected as error:
+            return str(error)
+        except IGNORED:
+            return "fetch_failed"
+        try:
+            _, addresses, _ = recognize(label, spec, raw)
+        except feed.Rejected as error:
+            return str(error)
+        except IGNORED:
+            return "markup"
+        if self._shared(spec, addresses, reserved):
+            return "shared_target"
+        return "listed_restricted" if spec.restricted else "listed"
+
+    def discover(self, config, now):
+        plan = self._plan(config)
+        if plan is None:
+            self.cache.clear()
+            return Directory(now, {}, {}, tuple(self.scope["logs"]), (),
+                             False, False, configuration_matches=False, automatic_inventory=True)
+        configured, reserved, found = plan
         labels = sorted(found)
         def check(label):
             try:
@@ -411,8 +467,7 @@ class Catalog:
                 if previous and previous[0] == key and 0 <= now - previous[1] < PAGE_AGE:
                     return previous
                 approved = recognize(label, spec, self.fetch(label))
-                if approved:
-                    return key, now, approved
+                return key, now, approved
             except IGNORED:
                 pass
             return None
@@ -426,7 +481,7 @@ class Catalog:
         for label, (_, _, (rows, addresses, public)) in self.cache.items():
             # Sharing never implies consent. Only the declaring host can
             # publish its own /mcp after the saved config and page agree.
-            if set(addresses) & reserved and not found[label][1].restricted:
+            if self._shared(found[label][1], addresses, reserved):
                 continue
             additions[label] = rows
             pages[label] = public

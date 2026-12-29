@@ -60,26 +60,33 @@ class LocalHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
+class Rejected(ValueError):
+    """A fixed local diagnostic. Never put response data in the reason."""
+
+
+def read_root_response(response):
+    """Apply the same bounded response policy to real and loopback test pages."""
+    headers = response.headers
+    if (any(re.search(r"noindex|none", value, re.I) for value in headers.get_all("X-Robots-Tag", []))
+            or any(re.search(r"private", value, re.I) for value in headers.get_all("Cache-Control", []))
+            or any(value.strip().lower() != "public" for value in headers.get_all("X-Caddy-Directory", []))):
+        raise Rejected("private_header")
+    if (response.status != 200 or headers.get_content_type() != "text/html"
+            or any(k in headers for k in ("Set-Cookie", "WWW-Authenticate", "Location", "Refresh"))):
+        raise Rejected("response")
+    raw = response.read(524289)
+    if not raw or len(raw) > 524288:
+        raise Rejected("page_size")
+    return raw
+
+
 def fetch_root(label):
     if not LABEL.fullmatch(label):
         raise ValueError("Invalid site label")
     conn = LocalHTTPS(label + DOMAIN, timeout=1.25)
     try:
         conn.request("GET", "/", headers={"Accept-Encoding": "identity"})
-        response = conn.getresponse()
-        if (response.status != 200 or response.headers.get_content_type() != "text/html"
-                or any(k in response.headers for k in ("Set-Cookie", "WWW-Authenticate", "Location", "Refresh"))
-                or any(re.search(r"noindex|none", value, re.I)
-                       for value in response.headers.get_all("X-Robots-Tag", []))
-                or any(re.search(r"private", value, re.I)
-                       for value in response.headers.get_all("Cache-Control", []))
-                or any(value.strip().lower() != "public"
-                       for value in response.headers.get_all("X-Caddy-Directory", []))):
-            raise ValueError("No anonymous landing page")
-        raw = response.read(524289)
-        if not raw or len(raw) > 524288:
-            raise ValueError("Unexpected page size")
-        return raw
+        return read_root_response(conn.getresponse())
     finally:
         conn.close()
 
@@ -92,7 +99,7 @@ class Landing(HTMLParser):
 
     def __init__(self, raw):
         super().__init__()
-        self.blocked = self.explicit = False
+        self.blocked = self.private = self.explicit = False
         self.title, self.words, self.h1, self.styles = [], [], False, []
         self.hidden = []
         self.in_title = self.in_heading = False
@@ -104,9 +111,12 @@ class Landing(HTMLParser):
         self.digest = hashlib.sha256(raw).hexdigest()
         self.title = " ".join("".join(self.title).split())
         self.text = " ".join(self.words)
-        if (not self.h1 or not self.title or self.blocked or
-                DENIED.search(self.title + " " + self.text)):
-            raise ValueError("Not a public presentation page")
+        if self.private:
+            raise Rejected("private_meta")
+        if self.blocked or DENIED.search(self.title + " " + self.text):
+            raise Rejected("content")
+        if not self.h1 or not self.title:
+            raise Rejected("heading")
 
     def handle_starttag(self, tag, pairs):
         attr = {k: v or "" for k, v in pairs}
@@ -116,8 +126,9 @@ class Landing(HTMLParser):
             name = attr.get("name", "").strip().lower()
             value = attr.get("content", "").strip().lower()
             if ((name == "caddy-directory" and value != "public") or
-                    (name == "robots" and ("noindex" in value or "none" in value)) or
-                    attr.get("http-equiv", "").strip().lower() == "refresh"):
+                    (name == "robots" and ("noindex" in value or "none" in value))):
+                self.private = True
+            if attr.get("http-equiv", "").strip().lower() == "refresh":
                 self.blocked = True
         if (self.hidden or tag in ("script", "style", "template", "noscript") or
                 "hidden" in attr or attr.get("aria-hidden", "").lower() == "true" or

@@ -23,6 +23,9 @@ BASE = Path("/etc/caddy-directory")
 def private(path):
     if path not in {BASE / f for f in ("scope.json", "reference.json", "pins.json")}:
         raise ValueError("Unknown credential")
+    credentials = os.environ.get("CREDENTIALS_DIRECTORY")
+    if credentials:
+        return json.loads((Path(credentials) / path.name).read_bytes(), object_pairs_hook=settings.unique)
     try:
         data = path.read_bytes()
     except PermissionError:
@@ -84,13 +87,57 @@ def prepare(out, targets, addresses):
     print("Prepared private reference files for", len(build.SITES), "fixed hosts")
 
 
-def check_live(direct=False, show_routes=False):
-    import status
+EXPLANATIONS = {
+    "manual": "This label is in the reviewed profile. Check its routes with the full inventory check.",
+    "listed": "Eligible for automatic listing.",
+    "listed_restricted": "Eligible for a restricted MCP guide. Check access controls separately.",
+    "inventory_unavailable": "Check admin access, saved source, static dials and the site limit.",
+    "config_mismatch": "The saved and active HTTP servers differ. Review edits and reload state.",
+    "listener": "Expected one HTTPS server on :443 without client authentication.",
+    "ambiguous_route": "A catch-all, wildcard or ambiguous route stopped discovery.",
+    "duplicate": "More than one route claims this label.",
+    "not_found": "No exact host route found in the configured domain.",
+    "route_shape": "Check the static root, exact endpoint, local upstream and restricted guide rules.",
+    "fetch_failed": "Check loopback HTTPS, the certificate and response time.",
+    "response": "Expected anonymous HTML 200 without redirects, challenges, cookies or refresh.",
+    "private_header": "A response header excludes this page from discovery.",
+    "page_size": "Expected a nonempty page of at most 512 KiB.",
+    "private_meta": "A directory or robots meta tag excludes this page.",
+    "content": "Page contains a blocked element or text such as a login or error message.",
+    "heading": "Check the title and visible h1.",
+    "markup": "Check UTF-8 and the page markup.",
+    "consent": "A restricted guide requires explicit public consent in the page.",
+    "mcp_title": "The title must contain MCP as a separate word.",
+    "endpoint": "No matching endpoint documented in visible text.",
+    "shared_target": "The backend is reserved or shared. Listing requires separate review.",
+}
+
+
+def explain(label, direct=False):
+    if not settings.LABEL.fullmatch(label) or label.startswith("xn--"):
+        sys.exit("Expected one lowercase site label")
+    try:
+        result = discovery.Catalog(*load(), saved=source(direct)).explain(label)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        result = "inventory_unavailable"
+    if result not in EXPLANATIONS:
+        result = "inventory_unavailable"
+    print(result, EXPLANATIONS[result])
+    return 0 if result in {"manual", "listed", "listed_restricted"} else 1
+
+
+def source(direct):
     saved = None
     if direct:
         if not settings.CADDYFILE:
             raise ValueError("Configure a Caddyfile for direct comparison")
         saved = lambda: caddy_source.adapt(settings.CADDYFILE)
+    return saved
+
+
+def check_live(direct=False, show_routes=False):
+    import status
+    saved = source(direct)
     scope, pins = load()
     config = build.read_config()
     directory = discovery.Catalog(scope, pins, config=lambda: config, saved=saved).read()
@@ -119,13 +166,17 @@ if __name__ == "__main__":
     parser.add_argument("--targets", type=Path, help="JSON map of service IDs to Caddy dial addresses")
     parser.add_argument("--addresses", type=Path, help="JSON list of expected public IP addresses")
     parser.add_argument("--direct", action="store_true", help="run the trusted adapter locally instead of the socket")
-    parser.add_argument("--routes", action="store_true", help="list host and path matches on a private terminal")
+    view = parser.add_mutually_exclusive_group()
+    view.add_argument("--routes", action="store_true", help="list host and path matches on a private terminal")
+    view.add_argument("--explain", metavar="LABEL", help="check one label without printing any host or route")
     args = parser.parse_args()
     if any((args.prepare, args.targets, args.addresses)):
-        if args.direct or args.routes or not all((args.prepare, args.addresses)):
+        if args.direct or args.routes or args.explain is not None or not all((args.prepare, args.addresses)):
             parser.error("Specify --prepare and --addresses together without inspection options")
         if bool(args.targets) == bool(settings.CADDYFILE):
             parser.error("Use --targets only in fixed inventory mode, where it is required")
         prepare(args.prepare, args.targets, args.addresses)
+    elif args.explain is not None:
+        sys.exit(explain(args.explain, args.direct))
     else:
         check_live(args.direct, args.routes)

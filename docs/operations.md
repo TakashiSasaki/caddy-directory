@@ -1,6 +1,6 @@
 # Deploying Caddy Directory
 
-[Project overview](../README.md) · [日本語](ja.md)
+[Project overview](../README.md) · [日本語](ja.md) · [Three-project tutorial in Japanese](integration.ja.md)
 
 ## Decide what can be public
 
@@ -14,7 +14,7 @@ Automatic discovery requires a domain whose Caddy routes **and** landing pages y
 
 | Component | Inputs and privileges | Output |
 | --- | --- | --- |
-| Caddy | Static files under `/opt/caddy-directory/current/web` and three local HTTP sockets | HTTPS website |
+| Caddy | Static files under `/opt/caddy-directory/current/web` and two local HTTP sockets plus the optional preview socket | HTTPS website |
 | `caddy-status` | Caddy account, loopback admin API, local HTTP/HTTPS, read-only logs | `/status.json`, `/proxies/` and a private feed of approved labels, stylesheet paths and page digests |
 | `caddy-directory-source@` | Optional socket-activated helper, Caddy account, read-only Caddyfile and imports, private network namespace | One digest of the saved HTTP server configuration on a local socket |
 | `caddy-dns` | Dynamic user, private feed and expected public addresses | `/dns.json` with counts for A and AAAA queries to Google and Cloudflare over HTTPS |
@@ -31,14 +31,107 @@ The example targets Linux with Python 3.12, systemd with socket activation and `
 - For previews, prepare a read-only directory at `system.preview_dir` (default `/opt/directory-browser`). Provide `venv/lib/python3.12/site-packages/` with the [pinned Python packages](../deploy/requirements.txt) and `chromium/chrome-headless-shell` with its matching browser files, shared libraries and fonts. The unit mounts this tree at `/opt/caddy-previews`. The [launcher](../server/browser) also needs `libseccomp.so.2`. It refuses to start if it can still open IP sockets. The parent supplies reviewed content through Playwright. Discovered pages run with JavaScript disabled.
 - For Fail2ban, check that `/usr/bin/python3 -IB /usr/bin/fail2ban-client` supports `ping` and `banned` as root. To omit this feature, leave `jails` empty or absent and do not enable its socket.
 
+### Accounts and logs
+
+| Who | Required access | Check |
+| --- | --- | --- |
+| Operator | A clean Git tree and a new private directory for site inputs and release staging | `--prepare`, release build, verification and synthetic tests |
+| System administrator | Own the installation, service definitions and `0600` credentials under `/etc/caddy-directory` | Install verified files, enable sockets, validate and reload the intended Caddy instance |
+| Caddy and status account | Traverse the public root, read the log directory and connect to the source socket (`0600`). The source helper also reads the trusted Caddyfile and every import | Run the [credential-based checks](#inspect-one-label) |
+| DNS and optional preview workers | systemd dynamic users with a private feed and the credentials or read-only files in their own units | Inspect the respective socket and service after making a request |
+
+The examples use `caddy:caddy`. Replace both values when selecting another dedicated account. On a fresh host, provision the log directory **before** starting the status worker. Its read-only bind mount is required even if there are no access logs yet. If the directory exists, review ownership and rotation instead of changing shared permissions.
+
+```sh
+sudo install -d -o caddy -g caddy -m 0750 /var/log/caddy
+sudo -u caddy test -x /var/log/caddy
+```
+
+For example, inside the `harbor.example.test` site, use a separate JSON file. This example drops the request and response header objects. Review other recorded fields and local retention separately. Never serve the log directory.
+
+```caddyfile
+log {
+    output file /var/log/caddy/harbor-access.log
+    format filter {
+        wrap json
+        fields {
+            request delete
+            resp_headers delete
+        }
+    }
+}
+```
+
+For an automatically added host the logger must point to exactly `<log_dir>/<label>-access.log`. The dashboard excludes its own host. The status reader expects numeric `ts`, `status`, `duration` and `size`. Check the file as the configured account without printing its records.
+
+```sh
+sudo -u caddy test -r /var/log/caddy/harbor-access.log
+sudo -u caddy /usr/bin/python3 -IB - /var/log/caddy/harbor-access.log <<'PY'
+import json, sys
+with open(sys.argv[1], "rb") as log:
+    row = json.loads(log.readline(131073))
+if not all(type(row.get(k)) in (float, int) for k in ("ts", "status", "duration", "size")):
+    raise SystemExit("Missing numeric access fields")
+print("Access fields OK")
+PY
+```
+
+Run the last check after an ordinary request has produced a record. `記録対象外` means a restricted guide is explicitly excluded by Caddy. An unknown logging setup or `一部欠測` needs review. A newly created log can cover one hour before it covers 24 hours. Rotation, malformed entries and bounded reads also affect coverage. In the manual profile, use `first_entry` only if you know the exact first timestamp and the record is available.
+
+### Optional preview runtime
+
+Skip this section for [the basic automatic profile](../examples/automatic-basic.json). With `"previews": false` omit manual `preview` blocks and the directory's `/previews.json` service row. The packager omits the two preview units. The [site renderer](#render-the-site) omits their proxy. Catalog links, the private feed and DNS still work.
+
+For the [profile with previews](../examples/automatic.json), use a fresh staging area outside the checkout. As the operator, run these commands from the repository root. They require Python 3.12 with venv and pip, network access for the **build** and the host's Chromium shared libraries. On Ubuntu 24.04 check `python3-venv`, `fontconfig`, `fonts-noto-cjk` or another Japanese font, and `libseccomp2`. Review the output of `ldd` for missing libraries. The matching Playwright CLI can list OS dependencies with `install-deps --dry-run chromium`. Have the administrator install missing libraries for the deployment host before running the last check. Chromium and Playwright must match the pins in [requirements.txt](../deploy/requirements.txt).
+
+```sh
+(
+set -eu
+umask 077
+inputs=$(mktemp -d)
+printf 'Preview staging area %s\n' "$inputs"
+runtime="$inputs/browser-runtime"
+builder="$inputs/browser-builder"
+test ! -e "$runtime" && test ! -e "$builder" || exit 1
+python3 -m venv "$builder"
+"$builder/bin/python" -m pip install -r deploy/requirements.txt
+export PLAYWRIGHT_BROWSERS_PATH="$inputs/browser-download"
+"$builder/bin/python" -m playwright install --only-shell chromium
+mkdir -p "$runtime/venv/lib/python3.12/site-packages"
+"$builder/bin/python" -m pip install --no-compile --target "$runtime/venv/lib/python3.12/site-packages" -r deploy/requirements.txt
+set -- "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-headless-shell-linux-*/chrome-headless-shell
+test "$#" = 1 && test -x "$1" || exit 1
+cp -a "$(dirname "$1")" "$runtime/chromium"
+ldd "$runtime/chromium/chrome-headless-shell"
+fc-list :lang=ja family | head -n 3
+python3 -IB deploy/check_preview.py "$runtime"
+)
+```
+
+The [runtime check](../deploy/check_preview.py) uses the actual [socket-restricting launcher](../server/browser) to render a synthetic Japanese guide as WebP. No live host is contacted during that check. Install only the verified runtime. Set `runtime` to `browser-runtime` inside the printed staging area. For a fresh default installation, the administrator can use
+
+```sh
+(
+set -eu
+: "${runtime:?Set runtime to the verified staging directory}"
+test -x "$runtime/chromium/chrome-headless-shell"
+sudo mkdir -m 0755 /opt/directory-browser
+sudo cp -a "$runtime/." /opt/directory-browser/
+sudo chown -R root:root /opt/directory-browser
+sudo chmod -R u=rwX,go=rX /opt/directory-browser
+)
+```
+
+The preview unit mounts this tree read-only under `/opt/caddy-previews`. The service imports packages directly from the staged site-packages directory. It does not invoke the builder's virtual environment. Keep the previous runtime for rollback. Browsers and fonts are never included in the Git release.
+
 ## 2. Keep the deployment inputs separate
 
-Run these commands from the checkout, as an operator. Use a new private directory. The [automatic profile](../examples/automatic.json) works with the [sample Caddyfile](../deploy/Caddyfile.example).
+Run these commands from the checkout as the operator. Start outside a running service with `CREDENTIALS_DIRECTORY` unset. Use a new private directory. Use [automatic-basic.json](../examples/automatic-basic.json) for the first installation. If the preview runtime is ready, substitute [automatic.json](../examples/automatic.json) for the full [sample Caddyfile](../deploy/Caddyfile.example).
 
 ```sh
 umask 077
 inputs=$(mktemp -d)
-cp examples/automatic.json "$inputs/site.json"
+cp examples/automatic-basic.json "$inputs/site.json"
 printf '[]\n' > "$inputs/addresses.json"
 export CADDY_DIRECTORY_CONFIG="$inputs/site.json"
 ```
@@ -61,6 +154,7 @@ The [full example](../examples/site.json) and [validator](../settings.py) cover 
 | `caddyfile` | Optional object with `binary`, `path`, optional `working_directory` and `runtime_directory`. Its presence selects automatic inventory. |
 | `sites.<label>.services` | One entry per distinct backend with unique `id`, `kind` (`MCP`, `Web` or `API`), public `name` and representative `path`. A final `*` marks a prefix. |
 | `access_log`, `first_entry` | Optional per-site log basename in the configured log directory and Unix timestamp of the first record. Applies to sites other than the directory. |
+| `previews` | Optional top-level boolean, default `true`. Choose `false` to omit the preview service and its UI requests. |
 | `preview` | Per-site public thumbnail configuration. Set `title` and explicit paths in `assets`. Optional `aliases` map request paths to approved assets. Enable `javascript` only for reviewed pages. Increment `revision` to refresh cached output after changes. |
 | `restricted` | Forbid previews and label the entry as restricted while still displaying the service rows |
 | `probe` | Fixed mode only. Optional shared monitoring target with `id` and `paths` by site label. Excluded from displayed service rows. |
@@ -79,7 +173,20 @@ python3 -IB status/configure.py --prepare "$inputs/reviewed" --addresses "$input
 
 For a separate allowlist, omit `caddyfile` as in the [fixed example](../examples/minimal.json). Copy [targets.example.json](../examples/targets.example.json) into your private directory as `targets.json`. Map each service and probe ID to its unique dial string. Add `--targets "$inputs/targets.json"` to the preparation command. This mode consumes `scope.json`, `pins.json` and `reference.json`. It reports unlisted upstreams as discrepancies.
 
-To migrate to automatic inventory, add `caddyfile` to your private site profile. Move nonstandard log basenames and first-entry timestamps into the relevant site entries. An existing `reference.json` still supplies the DNS addresses. The DNS host list is now derived from the profile and approved discoveries. Keep the old credentials for rollback. The new units do not load `scope.json` or `pins.json`. Check `python3 -IB status/configure.py --direct` as the unprivileged Caddy account, rebuild the release and install the new units.
+To migrate to automatic inventory, add `caddyfile` to your private site profile. Move nonstandard log basenames and first-entry timestamps into the relevant site entries. An existing `reference.json` still supplies the DNS addresses. The DNS host list is now derived from the profile and approved discoveries. Keep the old credentials for rollback. The new units do not load `scope.json` or `pins.json`. Rebuild and install the new units, then use the [credential-based checks](#inspect-one-label) as the Caddy account.
+
+### Render the site
+
+From the selected profile, generate the directory block outside the source tree. A full file contains global options, so choose the version used for validation and reload. With the stock releases tested here, 2.6.2 and 2.8.4 accept `servers { metrics }` while 2.10.2 and 2.11.2 support a global `metrics` option and warn about the older form.
+
+```sh
+caddy version
+caddy list-modules | grep -E '^http\.handlers\.(reverse_proxy|file_server)$'
+python3 -IB deploy/render_site.py --site-only > "$inputs/directory.caddy"
+caddy adapt --adapter caddyfile --config "$inputs/directory.caddy" > /dev/null
+```
+
+Use `--site-only` when adding this site to an existing Caddyfile. Enable metrics in the existing global block. On a new instance omit `--site-only` for the older syntax or use `--global-metrics` on the two newer versions above. Validate the complete result as the configured Caddy user with the actual imported paths. The stock example requires no third-party Caddy modules. A private configuration with plugins must use the same modules during adaptation, validation and live operation. The [three-project lab](integration.ja.md) exercises both metrics forms with real Caddy.
 
 ## 3. Build and inspect a release
 
@@ -91,7 +198,7 @@ stage="$inputs/$rev"
 python3 -IB deploy/release.py "$rev" --output "$stage"
 python3 -IB deploy/release.py "$rev" --verify "$stage"
 systemd-analyze verify "$stage"/units/*.service "$stage"/units/*.socket
-caddy adapt --config deploy/Caddyfile.example --adapter caddyfile > /dev/null
+caddy adapt --config "$inputs/directory.caddy" --adapter caddyfile > /dev/null
 ```
 
 For a **first installation** on a dedicated host, inspect the rendered units and check that their names and paths are free. Privileged files, the release and its parent directories must be owned by root and unwritable by the web and service accounts. The commands below assume the default paths and no existing installation.
@@ -112,16 +219,71 @@ sudo systemctl daemon-reload
 if [ -f "$stage/units/caddy-directory-source.socket" ]; then
   sudo systemctl enable --now caddy-directory-source.socket
 fi
-sudo systemctl enable --now caddy-catalog.socket caddy-status.socket caddy-dns.socket caddy-previews.socket
+sudo systemctl enable --now caddy-catalog.socket caddy-status.socket caddy-dns.socket
+if [ -f "$stage/units/caddy-previews.socket" ]; then
+  sudo systemctl enable --now caddy-previews.socket
+fi
 ```
 
 If using Fail2ban, also run `sudo systemctl enable --now caddy-jail-counts.socket`. Review the Caddyfile example, merge the site and metrics setting into your own configuration, then validate and reload Caddy using your normal service procedure. Do not replace an unrelated Caddyfile. Ensure the Caddy account can traverse the public root. Keep the edited operator inputs in private storage.
 
 ## 4. Verify and maintain the installation
 
-Run `python3 -IB status/configure.py` with the profile still selected as the Caddy account. Automatic mode uses the output-only socket. `--direct` runs the configured trusted binary locally for troubleshooting. Fixed mode reads the three protected credentials directly or through `sudo -n cat`. A nonzero result calls for review. Use `--routes` only at a private terminal. It prints host and path groups, including private routes. The labels indicate a representative path match for the group, not an access-control decision.
+### Inspect one label
 
-Check the overview, proxy list, TLS, DNS and, when enabled, jail summaries. `python3 -B tests/public.py` also checks deployed bytes, headers, current upstreams and WebP files on a live installation matching the sample routes. It needs `ffprobe` for images and makes real requests to the published names.
+After activating the sockets and reloading Caddy, use the installed, trusted release. This automatic-mode example runs a short check as the service user with a private copy of `site.json`. Use the account and group from the profile. The original operator directory and root-owned files can stay private.
+
+```sh
+check_directory() {
+  sudo systemd-run --quiet --wait --pipe --collect \
+    --property=User=caddy --property=Group=caddy \
+    --property=LoadCredential=site.json:/etc/caddy-directory/site.json \
+    /usr/bin/python3 -IB /opt/caddy-directory/current/status/configure.py "$@"
+}
+check_directory
+check_directory --explain threadpaste
+```
+
+In fixed mode add these three properties to the same command before `/usr/bin/python3`. Omit them in automatic mode.
+
+```sh
+--property=LoadCredential=scope.json:/etc/caddy-directory/scope.json \
+--property=LoadCredential=pins.json:/etc/caddy-directory/pins.json \
+--property=LoadCredential=reference.json:/etc/caddy-directory/reference.json \
+```
+
+If a service account already has a protected profile, it may run `python3 -IB status/configure.py` with `CADDY_DIRECTORY_CONFIG` set. The credential directory takes priority. Without systemd credentials fixed mode reads the protected files directly or via `sudo -n cat`. Avoid granting sudo to a web account just for this test. The default automatic check uses the output-only socket. Add `--direct` to run the trusted adapter as this user instead. Compare results if imports, permissions or the helper's environment are in doubt.
+
+The full check requires a valid inventory, matching runtime addresses and verified representative paths. `--routes` prints host and path groups **including private routes**. Keep its output on a private terminal. A match just means that at least one representative path in a group was covered.
+
+`--explain LABEL` evaluates one lowercase subdomain label from scratch. It reuses the catalog's checks and only fetches `/` if that label passes the route filters. It prints a fixed code and explanation. No diagnostic endpoint is added to the public site. The result can precede the next cache refresh. Exit status is 0 for `listed`, `listed_restricted` and `manual`. An exclusion or unavailable check returns 1. This command does not check access rights, the runtime address set, previews or DNS.
+
+| Code | Next check |
+| --- | --- |
+| `listed`, `listed_restricted`, `manual` | Eligible now, eligible with a restricted label, or already in the profile. Run the full check for route drift. |
+| `config_mismatch`, `inventory_unavailable` | Compare the saved file and imports with the service's reload path, credentials and static dial addresses. |
+| `listener`, `ambiguous_route`, `duplicate`, `not_found` | Check the HTTPS listener, route order and exact hostname. A wildcard, catch-all or overlapping multi-host match stops inspection of **later** candidates. |
+| `route_shape`, `shared_target` | Check the file branch, endpoint, server-side access controls and backend reuse. An extra CEL alternative can make the route unrecognizable. |
+| `fetch_failed`, `response`, `page_size`, `markup` | Check certificate trust, response time, status 200, anonymous HTML, UTF-8 and the 512 KiB limit. |
+| `private_header`, `private_meta`, `consent` | Respect the owner's opt-out. For a restricted guide check both explicit declarations. |
+| `heading`, `mcp_title`, `content`, `endpoint` | Check the visible h1, title, body text and an exact endpoint. `管理用 MCP` contains a separate word, `管理用MCP` does not. Even explanatory text like `HTTP 403 Forbidden` can trigger the public-page filter. |
+
+### Verify each layer
+
+| Stage | Where to check | Expected result |
+| --- | --- | --- |
+| DNS | Operator, `getent ahosts <host>` and the site's DNS panel | Check both A and AAAA against your selected public addresses. The DNS unit requires outgoing HTTPS over IPv4 to `8.8.8.8` and `1.1.1.1`. |
+| TLS and guide | On the Caddy host, `curl --noproxy '*' --resolve <host>:443:127.0.0.1 -I https://<host>/` | Valid certificate and anonymous HTML 200. Check public reachability separately. |
+| Admin API | Caddy account, `curl --noproxy '*' -fsS -o /dev/null http://127.0.0.1:2019/config/` | Local success without printing the private configuration. Also check `/metrics`. |
+| Inventory | Administrator, `check_directory` | Directory available, saved configuration matches in automatic mode, both route and address checks true |
+| Published services | Operator, `/`, `/proxies/`, `/status.json` and `/dns.json` | 200, the expected links, recent timestamps and appropriate coverage. A listed guide does not confirm its backend is healthy. |
+| Optional services | Administrator, `systemctl status caddy-previews.socket` or `caddy-jail-counts.socket` after a request | Enabled features return the expected images or aggregate counts. Disabled preview routes return 404. |
+
+[tests/public.py](../tests/public.py) is a **live** test with real DNS, TLS and admin API requests. Run `python3 -B tests/public.py` in the matching checkout as a trusted operator with the original private profile selected, access to Caddy and its imports, the correct adapter binary and a writable home directory. The test runs its own direct adaptation. For fixed mode it also needs the review credentials. Use `ffprobe` if previews are enabled. First check access, allow catalog and DNS caches to refresh, and ensure any configured optional services are ready. This test is separate from the offline release checks.
+
+### Update and rollback
+
+When disabling previews, remove the Caddy route and stop and disable the old preview socket and service. Preserve the old unit files and runtime for rollback. Do the same for any retired optional component.
 
 For updates, package a new clean revision, preserve the previous release and profile, verify the new files, install any changed units and switch `current` atomically. Reload systemd if the units changed and restart the affected services so credentials are reread. Roll back the link, credentials and units together if checks fail. Never serve the checkout, unit templates or input directory.
 

@@ -99,6 +99,43 @@ class ProfileTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     settings.validate(record)
 
+    def test_basic_automatic_site_without_browser(self):
+        basic = ROOT / "examples/automatic-basic.json"
+        opts = {"CADDY_DIRECTORY_CONFIG": str(basic)}
+        example = settings.load(basic)
+        for change in ({"previews": "false"}, {"sites": self.minimal["sites"]},
+                       {"sites": self.example["sites"]}):
+            with self.assertRaises(ValueError):
+                settings.validate(example | change)
+        out = self.root / "web"
+        self.run_example(["build.py", "--output", out], **opts)
+        self.assertNotIn("preview-note", (out / "proxies/index.html").read_text())
+        with patch.object(settings, "PREVIEWS_ENABLED", False):
+            self.assertFalse(any(k.startswith("caddy-previews.") for k in release.units(settings.DEFAULT_SYSTEM)))
+            page = build.render(None, {"demo": [("", "MCP", "Demo", "/mcp")]})
+            self.assertIn('href="https://demo.example.test/"', page)
+            self.assertNotIn('class="thumb"', page)
+        caddy = shutil.which("caddy")
+        for mode, token in (([], b"servers {"), (["--site-only"], None), (["--global-metrics"], b"\tmetrics")):
+            config = self.run_example(["deploy/render_site.py", *mode], **opts).stdout
+            self.assertNotIn(b"preview", config)
+            if token:
+                self.assertIn(token, config)
+            else:
+                self.assertTrue(config.startswith(b"directory.example.test {"))
+            if caddy and not mode:
+                subprocess.run([caddy, "adapt", "--config", "/dev/stdin", "--adapter", "caddyfile"],
+                               input=config, capture_output=True, check=True, timeout=10)
+
+    def test_site_rendering_uses_the_selected_domain(self):
+        config = self.root / "site.json"
+        config.write_text(json.dumps(self.minimal | {"domain": "docs.example.org"}))
+        site = self.run_example(["deploy/render_site.py"], CADDY_DIRECTORY_CONFIG=str(config)).stdout
+        self.assertIn(b"directory.docs.example.org {", site)
+        self.assertIn(b"caddy-previews.sock", site)
+        self.assertNotIn(b"example.test", site)
+        self.assertNotEqual(self.run_example(["deploy/render_site.py"], check=False).returncode, 0)
+
     def test_service_rows_and_escaping(self):
         row = self.example["sites"]["atlas"]["services"][0]
         for field, bad in (("id", "health"), ("path", "/token?value"), ("path", "/../"),

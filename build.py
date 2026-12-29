@@ -55,16 +55,20 @@ def inventory(config, pins=None, *, complete=False):
     aliases = {v: k for k, v in (pins or {}).items()}
     found = defaultdict(set)
 
-    def visit(obj, hosts=(), paths=()):
+    servers = config["apps"]["http"]["servers"]
+
+    def visit(obj, hosts=(), paths=(), *, tls_policy=False):
         if isinstance(obj, list):
             for item in obj:
-                visit(item, hosts, paths)
+                visit(item, hosts, paths, tls_policy=tls_policy)
         elif isinstance(obj, dict):
             match = obj.get("match", [])
-            # A proxy matches response statuses using an object. Host/path
-            # request matchers are always an array.
+            # Request matchers are arrays. An explicit certificate also
+            # produces a TLS SNI matcher, which never supplies a route host.
             if isinstance(match, dict):
-                if set(match) != {"status_code"}:
+                sni = (tls_policy and set(match) == {"sni"} and isinstance(match["sni"], list)
+                       and match["sni"] and all(settings.hostname(h) for h in match["sni"]))
+                if not sni and set(match) != {"status_code"}:
                     raise ValueError("Review the response matcher")
                 match = []
             if complete and match:
@@ -104,9 +108,10 @@ def inventory(config, pins=None, *, complete=False):
                             raise ValueError("Review the named routes")
                         visit(node, (("named", name),), ())
                 else:
-                    visit(item, hosts, paths)
+                    policy = key == "tls_connection_policies" and any(obj is s for s in servers.values())
+                    visit(item, hosts, paths, tls_policy=policy)
 
-    visit(config["apps"]["http"]["servers"])
+    visit(servers)
     if complete:
         if not found or len({target for _, target in found}) > 1024:
             raise ValueError("Invalid Caddy upstream count")
@@ -158,6 +163,8 @@ def icon(name):
 
 def thumbnail(label, landings):
     if label in landings:
+        if not settings.PREVIEWS_ENABLED:
+            return f'<span class="blank">{icon("protocol")}画像なし</span>'
         src = "src" if label in LANDINGS else "data-preview"
         return (
             f'<a class="thumb" href="/previews/{label}.webp" '
@@ -275,6 +282,9 @@ def render(checked, additions=None, available=True):
              if checked else "")
     html = Template((HERE / "template.html").read_text()).substitute(
         stamp=stamp,
+        preview_info=('<div id="preview-note">公開トップページの画像は各ホストの最新1枚のみ保存します。'
+                      '撮影から24時間経過後の最初の閲覧時に更新します。</div>\n      <div id="storage"></div>'
+                      if settings.PREVIEWS_ENABLED else ''),
         stats=f"{len(SITES) + len(additions)} ホスト · {total} 転送先",
         source=(f"自動検出 {len(additions)} ホスト" if available else
                 "自動検出は現在利用できません。登録済みのホストのみ表示しています。"),

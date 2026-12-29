@@ -1,6 +1,6 @@
 # Caddy Directory
 
-[English](../README.md) · [導入手順](operations.md) · [MIT ライセンス](../LICENSE)
+[English](../README.md) · [導入手順](operations.md) · [3サービスの統合チュートリアル](integration.ja.md) · [MIT ライセンス](../LICENSE)
 
 Caddy が公開しているサービスを検索し、保存した設定と稼働中の設定に差があるかを調べるためのダッシュボードです。画面は日本語です。
 
@@ -20,11 +20,15 @@ python3 -IB examples/demo.py --port 8080
 2. **[リバースプロキシ](directory.png)** で `harbor` を検索します。[サンプル設定](../examples/site.json)にある4ホストに加え、架空の稼働設定から検出された1ホストに「自動検出」と表示されます。各行から URL をコピーできます。
 3. **[Fail2ban](jails.png)** で jail ごとの遮断件数と、重複を除いた IP アドレスの件数を比較できます。IP アドレス自体は表示しません。
 
+## Netstate と Threadpaste をまとめて試す
+
+[統合チュートリアル](integration.ja.md) では、専用の一時証明書とローカルの Caddy を使って、案内ページ、認証、掲載条件をまとめて確認します。信頼できる3件のソースを同じ親ディレクトリに展開した場合は、ここから `python3 -IB examples/integration.py` を実行します。外部の DNS 設定や管理者権限は不要です。Go の依存関係は初回にダウンロードされる場合があります。
+
 ## 自動検出の条件
 
 設定したドメイン直下の HTTPS ホストが対象です。Caddy の有効なルートを読み、公開用の静的ページと、ローカルの転送先があることを確かめます。次に、このホスト上の Caddy を通してトップページだけを取得し、見出しとエンドポイントの記載を確認します。MCP の操作やログインは行いません。
 
-- タイトルに MCP を含み、本文で `/mcp` を案内しているサイトは自動検出の対象です。`/api/status` なども扱う場合は[公開マーカーの例](operations.md#discovery)を参照してください。
+- タイトルに独立した単語として MCP を含み、本文で `/mcp` を案内しているサイトは自動検出の対象です。`/api/status` なども扱う場合は[公開マーカーの例](operations.md#discovery)を参照してください。
 - アクセス制御のあるルート、転送先を共有する別名、ワイルドカードなどは既定で掲載しません。
 - 管理用 MCP の案内だけを公開する場合は[接続制限付き MCP の掲載手順](operations.md#protected-mcp-with-a-public-guide)を参照してください。自動照合方式で、公開する静的ページの設定と HTML の両方に掲載の指定がある場合、対象ホストの案内ページと `/mcp` に限って「接続制限」付きで表示できます。同じ転送先の他のパスや別名には掲載の指定が引き継がれません。
 - 接続制限付きの案内を自動検出した場合、稼働中の Caddy でログの対象外に指定され、専用のロガーがないホストは「記録対象外」と表示します。DNS、TLS、転送先の照合は継続します。設定済みログの欠測は従来どおり表示します。
@@ -44,11 +48,22 @@ python3 -IB examples/demo.py --port 8080
 
 `python3 -IB status/configure.py` で照合結果を確認できます。`--routes` を付けると、管理者用の端末だけに、一覧にあるルートと照合のみのルートを表示します。出力には非公開のホスト名やパスが含まれることがあります。
 
+### 1サイトが載らないとき
+
+自動照合の構成では、[サービスと同じ権限で確認する手順](operations.md#inspect-one-label) に従い `status/configure.py --explain threadpaste` を実行します。引数はドメイン直下のラベル1個です。指定した候補をキャッシュなしで判定し、結果コードと短い説明を端末に返します。非掲載の理由や非公開経路は Web 画面には追加されません。
+
+- `config_mismatch` は保存設定と稼働設定の相違です。`inventory_unavailable` なら管理 API、照合用ソケット、静的転送先を確認します。
+- `listener` は単一の `:443` やクライアント証明書の条件、`ambiguous_route` は先行するワイルドカードや複数ホストなどで後続の探索を打ち切ったことを示します。`route_shape` は静的ページと許可された経路の組み合わせを確認できない場合です。
+- `private_header`、`private_meta` は非公開宣言です。`mcp_title` では「管理用MCP」と「管理用 MCP」の違い、`content` ではログイン画面や本文中の `Forbidden` などを確認します。非公開にすべき情報はそのまま保護してください。
+- `listed` と `listed_restricted` は今回の判定で掲載可能です。`manual` は手動で登録した項目です。接続権限や実際の通信は、それぞれのサービスで別に確認します。
+
 ## 実環境への導入
 
 [自動照合用の設定例](../examples/automatic.json)をリポジトリ外にコピーし、ホスト名、表示名、Caddy と Caddyfile の絶対パスを編集します。コマンドでは `CADDY_DIRECTORY_CONFIG` にそのファイルのパスを指定します。systemd サービスには `LoadCredential` で渡します。DNS 照合用の IP アドレスもリポジトリ外で管理します。
 
 自動照合には `caddy-directory-source.socket` を使います。従来の照合用ファイル `pins.json` と `scope.json` は読み込みません。保存した設定への変更自体を別の台帳で検査したい場合は、`caddyfile` を省いた[固定方式](../examples/minimal.json)も利用できます。
+
+ブラウザを用意しない場合は [画像なしの設定例](../examples/automatic-basic.json) を使い、同じ設定で [サイトを生成](operations.md#render-the-site) します。`"previews": false` にすると画像用ユニットとプレビュー取得が無効になります。利用する場合は [専用ランタイムの構築と試験](operations.md#optional-preview-runtime) を先に行います。ログの配置、役割別の点検方法、DNS と集計の切り分けも [運用手順](operations.md) にあります。
 
 一覧に載せたホスト名、サービス名、パス、リンク、画像、公開対象の jail 名は閲覧者に見えます。`restricted` は接続制限がある旨を表示し、プレビューを無効にする設定です。ホスト名やパスを隠す機能はありません。外部公開の前に [導入手順と公開範囲](operations.md) を確認してください。
 

@@ -105,7 +105,8 @@ for name in sorted(assets):
     if path == "/proxies/":
         assert b'href="/"' in data
         assert all(v.encode() not in data for v in build.PROBE_PATHS.values())
-        assert data.count(b'class="thumb"') == len(exp.LANDINGS)
+        assert data.count(b'class="thumb"') == (len(exp.LANDINGS) if build.settings.PREVIEWS_ENABLED else 0)
+        assert (b'id="preview-note"' in data) == build.settings.PREVIEWS_ENABLED
         assert data.count(b"<article ") == len(exp.SITES)
         assert data.count(b"<li data-kind=") == sum(map(len, exp.SITES.values()))
 assert set(server.PAGES) | exp.directory.pages.keys() == exp.LANDINGS
@@ -249,6 +250,12 @@ for path in (
 ):
     if "--negative-http" in sys.argv:
         request(path, 404)
+if not build.settings.PREVIEWS_ENABLED:
+    request("/previews.json", 404)
+    for label in exp.LANDINGS:
+        request(f"/previews/{label}.webp", 404)
+    print("PASS previews disabled, manifest and image routes absent")
+    sys.exit(0)
 for path in ["/previews.json", *(f"/previews/{v}.webp" for v in sorted(exp.LANDINGS)[:1])]:
     if "--negative-http" in sys.argv:
         request(path, 405, method="POST")

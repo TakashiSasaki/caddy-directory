@@ -45,6 +45,7 @@ directory.example.test {
 				header_up -Authorization
 			}
 		}
+		# Begin optional previews
 		@preview path /previews.json /previews/*.webp
 		handle @preview {
 			header /previews.json Cache-Control "no-store"
@@ -53,6 +54,7 @@ directory.example.test {
 				header_up -Authorization
 			}
 		}
+		# End optional previews
 		handle {
 			file_server
 		}

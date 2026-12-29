@@ -1,6 +1,6 @@
 # Caddy Directory
 
-[日本語で読む](docs/ja.md) · [Deployment guide](docs/operations.md) · [MIT license](LICENSE)
+[日本語で読む](docs/ja.md) · [Deployment guide](docs/operations.md) · [3サービスの統合チュートリアル](docs/integration.ja.md) · [MIT license](LICENSE)
 
 Caddy Directory shows which services a Caddy server publishes. It can build the upstream inventory directly from Caddy, check it against the saved Caddyfile and flag reload discrepancies. It combines a searchable directory, an operations dashboard and an optional Fail2ban summary in a Japanese-language web app.
 
@@ -26,6 +26,16 @@ Open **リバースプロキシ** and search for `harbor`. Four hosts come from 
 
 The installable app keeps the last public directory searchable offline. Live status, DNS answers and thumbnails require a connection.
 
+## Test three services together
+
+With trusted sibling checkouts of [Netstate MCP](https://github.com/TakashiSasaki/netstate-mcp) and [Threadpaste](https://github.com/TakashiSasaki/threadpaste), run the [loopback tutorial](docs/integration.ja.md) as an ordinary Linux user. It uses Python 3.12, Go, OpenSSL and stock Caddy (tested with 2.8.4, 2.10.2 and 2.11.2). Go may download modules on the first build. No public DNS, production credentials, installed services or browser are required.
+
+```sh
+python3 -IB examples/integration.py
+```
+
+The lab starts both Go applications and Caddy with a disposable certificate, checks the actual admin configuration and authenticated MCP tool lists, serves the live catalog, then runs eight discovery cases and stops. On success it prints `PASS integration complete`. Run it after changes to a landing page or proxy template. The [optional OAuth check](docs/integration.ja.md#任意の全板管理テスト) exercises all-board access and four refusal cases using a temporary signing key.
+
 ## How a new host appears
 
 1. The status service reads Caddy's active JSON configuration on loopback. It considers exact HTTPS hosts under the configured domain with a static landing page and a recognized local proxy route.
@@ -34,11 +44,11 @@ The installable app keeps the last public directory searchable offline. Live sta
 
 Running a protected MCP server with a public guide? The [restricted MCP opt-in](docs/operations.md#protected-mcp-with-a-public-guide) lets the directory show the guide and its documented `/mcp` without listing other hosts or paths on the same backend.
 
-Discovery runs on demand. The catalog is cached for 30 seconds and accepted pages for up to five minutes. The [deployment guide](docs/operations.md) describes opt-out, caching, limitations and the checks to run before giving the page a public audience.
+Use the [operator check](docs/operations.md#inspect-one-label) to find out why a candidate is missing. Discovery runs on demand. The catalog is cached for 30 seconds and accepted pages for up to five minutes. The [deployment guide](docs/operations.md) describes opt-out, caching, limitations and the checks to run before giving the page a public audience.
 
 ## Use your own configuration
 
-Start with the [automatic inventory profile](examples/automatic.json) and the [Caddyfile example](deploy/Caddyfile.example). The status service compares the saved and active HTTP configurations, extracts distinct static proxy addresses and checks the running upstream set. Adding an internal route requires only the usual Caddy configuration change and reload. The public directory still uses separate publication rules.
+For automatic inventory choose the [basic profile without previews](examples/automatic-basic.json) or the [profile with previews](examples/automatic.json). [Render the matching Caddy site](docs/operations.md#render-the-site) from the same profile. The status service compares the saved and active HTTP configurations, extracts distinct static proxy addresses and checks the running upstream set. Adding an internal route requires only the usual Caddy configuration change and reload. The public directory still uses separate publication rules.
 
 For an independently pinned list of upstreams, use the [fixed inventory profile](examples/minimal.json). Keep real inputs outside the checkout. `CADDY_DIRECTORY_CONFIG` selects a JSON file for operator commands. Services load credentials through systemd. A live service refuses the example domain.
 

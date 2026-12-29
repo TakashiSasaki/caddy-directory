@@ -35,6 +35,8 @@ def units(system):
     }
     result = {}
     for file in sorted((ROOT / "deploy/units").glob("*.in")):
+        if not settings.PREVIEWS_ENABLED and file.name.startswith("caddy-previews."):
+            continue
         if not automatic and file.name.startswith("caddy-directory-source"):
             continue
         text = file.read_text()

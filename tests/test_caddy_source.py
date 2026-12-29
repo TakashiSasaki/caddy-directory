@@ -31,6 +31,28 @@ class SavedSource(unittest.TestCase):
         self.example = settings.load(ROOT / "examples/site.json")
         self.example["caddyfile"] = self.source
 
+    def test_private_check_reads_systemd_credentials_without_sudo(self):
+        with patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": str(self.root)}), \
+                patch.object(subprocess, "check_output") as sudo:
+            (self.root / "pins.json").write_text('{"sample":"dial"}')
+            self.assertEqual(configure.private(configure.BASE / "pins.json"), {"sample": "dial"})
+            with self.assertRaises(FileNotFoundError):
+                configure.private(configure.BASE / "scope.json")
+            with self.assertRaises(ValueError):
+                configure.private(self.root / "pins.json")
+            sudo.assert_not_called()
+
+    def test_explanation_output_is_limited_to_fixed_messages(self):
+        with patch.object(configure, "load", return_value=({}, None)), \
+                patch.object(configure.discovery, "Catalog") as catalog, patch("builtins.print") as output:
+            for code in ("listed", "listed_restricted", "manual", "not_found", "sensitive/path"):
+                catalog.return_value.explain.return_value = code
+                expected = "inventory_unavailable" if "/" in code else code
+                self.assertEqual(configure.explain("demo"), int(expected in {"not_found", "inventory_unavailable"}))
+                output.assert_called_with(expected, configure.EXPLANATIONS[expected])
+            with self.assertRaises(SystemExit):
+                configure.explain("other.demo")
+
     def test_profile_inputs(self):
         settings.validate(self.example)
         for src in ({"path": "/missing"}, self.source | {"binary": "tool"},

@@ -77,7 +77,9 @@ def validate_preview(item):
 
 def validate(data):
     fields(data, ["domain", "directory", "sites"],
-           ["header_link", "history_path", "jails", "system", "probe", "named_routes", "caddyfile"])
+           ["header_link", "history_path", "jails", "system", "probe", "named_routes", "caddyfile", "previews"])
+    previews = data.get("previews", True)
+    check(type(previews) is bool, "previews flag")
     if "caddyfile" in data:
         source = data["caddyfile"]
         fields(source, ["path", "binary"], ["working_directory", "runtime_directory"])
@@ -126,12 +128,14 @@ def validate(data):
                 check(type(first) in (int, float) and 0 < first < 2**53, "first log entry")
         check(type(spec.get("restricted", False)) is bool, "restricted flag")
         if "preview" in spec:
-            check(not spec.get("restricted"), "restricted preview")
+            check(previews and not spec.get("restricted"), "disabled or restricted preview")
             validate_preview(spec["preview"])
         check(isinstance(spec["services"], list) and spec["services"], "service list")
         for row in spec["services"]:
             fields(row, ["id", "kind", "name", "path"])
             check(matches(ID, row["id"]) and row["id"] not in ids, "duplicate or malformed service ID")
+            if label == data["directory"] and not previews:
+                check(row["path"] != "/previews.json", "disabled preview route")
             ids.add(row["id"])
             check(row["kind"] in ("MCP", "Web", "API") and display(row["name"]), "service name or class")
             check(isinstance(row["path"], str) and path(row["path"].removesuffix("*")), "service path")
@@ -177,6 +181,7 @@ DOMAIN = "." + SITE["domain"]
 DIRECTORY = SITE["directory"]
 HOST = re.compile(LABEL.pattern + re.escape(DOMAIN))
 SYSTEM = DEFAULT_SYSTEM | SITE.get("system", {})
+PREVIEWS_ENABLED = SITE.get("previews", True)
 PREVIEWS = {name: spec["preview"] for name, spec in SITE["sites"].items() if "preview" in spec}
 RESTRICTED = frozenset(name for name, spec in SITE["sites"].items() if spec.get("restricted"))
 PUBLIC_JAILS = tuple(SITE.get("jails", []))

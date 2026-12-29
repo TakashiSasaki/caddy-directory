@@ -251,6 +251,8 @@ class Server(socketserver.ThreadingUnixStreamServer):
 
 def main():
     settings.require_live()
+    if not settings.PREVIEWS_ENABLED:
+        raise RuntimeError("Previews disabled in the site profile")
     if int(os.environ["LISTEN_PID"]) != os.getpid() or os.environ.get("LISTEN_FDS") != "1":
         raise RuntimeError("One private socket is required")
     with Server("", Handler, bind_and_activate=False) as server:

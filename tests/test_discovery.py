@@ -219,6 +219,24 @@ class Discovery(unittest.TestCase):
                 feed.fetch_root("demo")
             self.assertEqual(response.read.call_count, 1)
 
+    def test_explain_header_body_and_status_refusals_hide_response_values(self):
+        source = discovery.Catalog(SCOPE, PINS, self.reader)
+        with patch.object(feed, "LocalHTTPS") as client:
+            response = client.return_value.getresponse.return_value
+            response.headers = Message()
+            response.headers["Content-Type"] = "text/html"
+            response.status = 200
+            response.headers["X-Caddy-Directory"] = "private-example"
+            self.assertEqual(source.explain("demo"), "private_header")
+            del response.headers["X-Caddy-Directory"]
+            response.status = 401
+            self.assertEqual(source.explain("demo"), "response")
+            response.read.assert_not_called()
+            response.status = 200
+            response.read.return_value = b"x" * 524289
+            self.assertEqual(source.explain("demo"), "page_size")
+            response.read.assert_called_once_with(524289)
+
     def test_read_error_suppresses_dynamic_content(self):
         self.assertTrue(self.source.read().pages)
         self.reader.side_effect = TimeoutError("sensitive")
@@ -371,6 +389,62 @@ class AutomaticInventory(unittest.TestCase):
         self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
         return self.source.read()
 
+    def test_explain_checks_exactly_one_approved_host_and_leaves_cache_alone(self):
+        self.assertEqual(self.source.explain("demo"), "listed")
+        self.fetch.assert_called_once_with("demo")
+        self.assertIsNone(self.source.current)
+        card = self.source.read()
+        self.assertEqual(self.fetch.call_count, 2)
+        for page, reason in (
+            (PAGE.replace(b"<head>", b'<head><meta name="robots" content="noindex">'), "private_meta"),
+            (PAGE.replace(b"Demo MCP", "管理用MCP".encode()), "mcp_title"),
+            (PAGE.replace(b"Demo MCP", "管理用 MCP".encode()), "listed"),
+            (PAGE.replace(b"<code>", b"HTTP 403 Forbidden<code>"), "content"),
+            (PAGE.replace(b"<h1>", b"<div>"), "heading"),
+            (PAGE.replace(b"/mcp", b"/internal"), "endpoint"),
+            (b"\xff", "markup"),
+        ):
+            self.fetch.return_value = page
+            self.assertEqual(self.source.explain("demo"), reason)
+            self.assertIs(card, self.source.read())
+        self.fetch.side_effect = TimeoutError("sensitive details")
+        self.assertEqual(self.source.explain("demo"), "fetch_failed")
+        self.assertEqual(self.source.explain("identity"), "route_shape")
+        self.assertNotIn(b"fetch_failed", card.html())
+        self.assertNotIn("route_shape", json.dumps(card.counts()))
+
+    def test_explain_barriers_never_probe(self):
+        for label in ("", "xn--test", "*.example.test", "demo.example.test", "../demo", "demo/mcp"):
+            with self.assertRaises(ValueError):
+                self.source.explain(label)
+        self.assertEqual(self.source.explain("directory"), "manual")
+        self.assertEqual(self.source.explain("absent"), "not_found")
+        self.routes.insert(0, {"match": [{"host": ["*" + feed.DOMAIN]}], "handle": []})
+        self.assertEqual(self.source.explain("demo"), "config_mismatch")
+        self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
+        self.assertEqual(self.source.explain("demo"), "ambiguous_route")
+        self.routes.pop(0)
+        self.routes.append(candidate())
+        self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
+        self.assertEqual(self.source.explain("demo"), "duplicate")
+        self.config["apps"]["http"]["servers"]["other"] = {"listen": [":443"]}
+        self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
+        self.assertEqual(self.source.explain("demo"), "listener")
+        self.saved.side_effect = OSError(self.private)
+        self.assertEqual(self.source.explain("demo"), "inventory_unavailable")
+        self.fetch.assert_not_called()
+
+    def test_explain_restricted_guide_and_shared_backend(self):
+        self.routes[-1]["handle"] = [proxy(TARGET)]
+        self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
+        self.assertEqual(self.source.explain("demo"), "shared_target")
+        self.protected_site()
+        self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
+        self.assertEqual(self.source.explain("demo"), "listed_restricted")
+        self.fetch.return_value = PAGE
+        self.assertEqual(self.source.explain("demo"), "consent")
+        self.assertFalse(self.source.read().additions)
+
     def test_unlisted_additions_are_counted_without_publication(self):
         card = self.source.read()
         self.assertTrue(card.verified and card.available and card.configuration_matches)
@@ -427,6 +501,19 @@ class AutomaticInventory(unittest.TestCase):
         self.saved.side_effect = None
         self.assertTrue(self.reload().verified)
         self.assertEqual(self.fetch.call_count, 2)
+
+    def test_explicit_certificate_sni_is_not_an_http_request_match(self):
+        server = self.config["apps"]["http"]["servers"]["srv"]
+        policy = {"match": {"sni": [HOST]}, "certificate_selection": {"any_tag": ["cert0"]}}
+        server["tls_connection_policies"] = [policy, {}]
+        self.assertIn("demo", self.reload().additions)
+        policy["client_authentication"] = {"mode": "require"}
+        self.assertEqual(self.reload().additions, {})
+        policy["match"]["sni"] = []
+        self.assertFalse(self.reload().available)
+        del server["tls_connection_policies"]
+        self.routes[-1]["match"] = {"sni": [HOST]}
+        self.assertFalse(self.reload().available)
 
     def test_unresolved_upstreams_are_unknown(self):
         for bad in ({"handler":"reverse_proxy", "dynamic_upstreams":{"source":"srv"}},
