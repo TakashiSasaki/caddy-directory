@@ -34,7 +34,7 @@ With trusted sibling checkouts of [Netstate MCP](https://github.com/TakashiSasak
 python3 -IB examples/integration.py
 ```
 
-The lab starts both Go applications and Caddy with a disposable certificate, checks the actual admin configuration and authenticated MCP tool lists, serves the live catalog, then runs eight discovery cases and stops. On success it prints `PASS integration complete`. Run it after changes to a landing page or proxy template. The [optional OAuth check](docs/integration.ja.md#任意の全板管理テスト) exercises all-board access and four refusal cases using a temporary signing key.
+The lab starts both Go applications and Caddy with a disposable certificate, checks the actual admin configuration and authenticated MCP tool lists, serves the live catalog, then runs eight discovery cases and stops. On success it prints `PASS integration complete`. Run it after changes to a landing page or proxy template. The [optional OAuth check](docs/integration.ja.md#任意の-oauth-テスト) uses a temporary signing key for both services. It verifies Netstate’s masked route inspection, Threadpaste’s all-board access and each service’s rejection of tokens for the other audience.
 
 With `tunnel-client` on `PATH`, add [`--check-tunnel`](docs/integration.ja.md#stdio-とトンネルの試験) to test the two native stdio servers with a loopback dev proxy. Combine it with `--check-oauth` to compare all three tool catalogs against HTTPS. The test does not use a hosted tunnel or any saved profile.
 

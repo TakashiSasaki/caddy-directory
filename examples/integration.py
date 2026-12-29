@@ -251,9 +251,15 @@ def run(work, net, board, caddy, modern, oauth=None, tunnel=None):
             args = [work / "threadpaste", "-boards", work / role / "boards.json", flag, sock]
             stack.enter_context(running(args, work, sock, env))
         sock = work / "netstate/mcp.sock"
-        stack.enter_context(running([work / "netstate-mcp", "-http-host", "netstate" + DOMAIN,
-                                    "-http-socket", sock, "-http-token-file", work / "netstate/token",
-                                    "-topology"], work, sock, env))
+        args = [work / "netstate-mcp", "-http-host", "netstate" + DOMAIN, "-http-socket", sock,
+                "-http-token-file", work / "netstate/token", "-topology"]
+        if oauth:
+            policy = json.loads((net / "deploy/oauth.example.json").read_bytes())
+            policy.update(client_ids=["directory-lab"], jwks_socket=str(work / "issuer.sock"))
+            config = work / "netstate/oauth.json"
+            config.write_text(json.dumps(policy))
+            args.extend(["-http-oauth-file", config])
+        stack.enter_context(running(args, work, sock, env))
         for file, mode in (("admin/mcp.sock", 0o600), ("netstate/mcp.sock", 0o600), ("web/web.sock", 0o660)):
             require((work / file).stat().st_mode & 0o777 == mode, "Wrong socket permissions")
         stack.enter_context(running([caddy, "run", "--config", work / "Caddyfile", "--adapter", "caddyfile"],
@@ -279,7 +285,9 @@ def run(work, net, board, caddy, modern, oauth=None, tunnel=None):
         stack.callback(api.shutdown)
         catalogs = integration_checks.https(client, tokens, catalog)
         if oauth:
-            catalogs["all"] = oauth(client, work)
+            catalogs["all"] = oauth(client, work, catalogs["netstate"])
+        else:
+            client.request("netstate", "/.well-known/oauth-protected-resource/mcp", 404)
         if tunnel:
             import tunnel_check
             tunnel_check.check(tunnel, work, board, env, catalogs)
@@ -294,7 +302,7 @@ def main():
     parser.add_argument("--netstate", type=Path, default=ROOT.parent / "netstate-mcp")
     parser.add_argument("--threadpaste", type=Path, default=ROOT.parent / "threadpaste")
     parser.add_argument("--caddy", default="caddy")
-    parser.add_argument("--check-oauth", action="store_true", help="test signed access tokens with a local JWKS fixture")
+    parser.add_argument("--check-oauth", action="store_true", help="test both OAuth resource servers with a local JWKS fixture")
     parser.add_argument("--check-tunnel", action="store_true",
                         help="exercise both stdio servers with a local tunnel-client dev proxy")
     args = parser.parse_args()

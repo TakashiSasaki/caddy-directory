@@ -24,6 +24,8 @@ python3 -IB examples/demo.py --port 8080
 
 [統合チュートリアル](integration.ja.md) では、専用の一時証明書とローカルの Caddy を使って、案内ページ、認証、掲載条件をまとめて確認します。信頼できる3件のソースを同じ親ディレクトリに展開した場合は、ここから `python3 -IB examples/integration.py` を実行します。外部の DNS 設定や管理者権限は不要です。Go の依存関係は初回にダウンロードされる場合があります。
 
+[`--check-oauth`](integration.ja.md#任意の-oauth-テスト) は一時的な鍵で Netstate の読み取りと Threadpaste の全板管理を試し、両者のトークンを取り違えたときの拒否も確認します。
+
 `tunnel-client` がある環境では [`--check-tunnel`](integration.ja.md#stdio-とトンネルの試験) を加えると、両方の MCP の stdio 接続も確認できます。`--check-oauth` と組み合わせると、Threadpaste の全板用も含めて HTTPS とツール定義を照合できます。
 
 ## 自動検出の条件

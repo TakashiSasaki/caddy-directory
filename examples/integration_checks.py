@@ -41,6 +41,11 @@ def tools(client, label, path, token):
         result = rpc("tools/list", {}, 2)[1]["tools"]
         if label == "netstate":
             check_tools(result, public_lookups=False)
+            view = rpc("tools/call", {"name": "net_overview", "arguments": {}}, 3)[1]["structuredContent"]
+            require(view["observed"]["display"] == "masked", "Expected a masked HTTP observation")
+            args = {"snapshot_id": view["snapshot_id"], "section": "routes", "limit": 1}
+            routes = rpc("tools/call", {"name": "net_inspect", "arguments": args}, 4)[1]["structuredContent"]
+            require(routes["snapshot_id"] == view["snapshot_id"], "HTTP snapshot not preserved")
         elif path == "/mcp":
             names = {entry["name"] for entry in result}
             require(len(result) == len(names) == 10 and "list_boards" in names, "Expected all-board tools")
