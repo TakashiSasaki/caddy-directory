@@ -1,0 +1,40 @@
+[Unit]
+Description=Fingerprint the saved Caddy HTTP configuration
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+User=@ACCOUNT@
+Group=@GROUP@
+LoadCredential=site.json:/etc/caddy-directory/site.json
+ExecStart=/usr/bin/python3 -IB /opt/caddy-directory/current/caddy_source.py
+StandardInput=null
+StandardOutput=socket
+StandardError=null
+UMask=0077
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+InaccessiblePaths=-/run/dbus -/run/user -/run/systemd/private
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+SocketBindDeny=any
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+MemoryMax=160M
+TasksMax=32
+RuntimeMaxSec=7s
+TimeoutStopSec=1s

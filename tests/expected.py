@@ -7,6 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/"status"), str(ROOT/"dns")]
 import build
+import caddy_source
 import configure
 import discovery
 import status
@@ -18,7 +19,8 @@ JAILS = build.settings.PUBLIC_JAILS
 scope, pins = configure.load()
 ASSETS = build.files()
 active = build.read_config()
-catalog = discovery.Catalog(scope, pins, config=lambda: active)
+saved = (lambda: caddy_source.adapt(build.settings.CADDYFILE)) if build.settings.CADDYFILE else None
+catalog = discovery.Catalog(scope, pins, config=lambda: active, saved=saved)
 directory = catalog.read()
 assert directory.available
 upstreams = status.inventory(status.admin("/reverse_proxy/upstreams"), directory.targets)

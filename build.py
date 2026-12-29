@@ -48,7 +48,10 @@ def read_config():
         c.close()
 
 
-def inventory(config, pins=None):
+def inventory(config, pins=None, *, complete=False):
+    """Collect static upstream dials, including non-public routes in complete mode."""
+    if complete and pins is not None:
+        raise ValueError("Choose one inventory source")
     aliases = {v: k for k, v in (pins or {}).items()}
     found = defaultdict(set)
 
@@ -64,37 +67,50 @@ def inventory(config, pins=None):
                 if set(match) != {"status_code"}:
                     raise ValueError("Review the response matcher")
                 match = []
+            if complete and match:
+                # The match sets are alternatives. Anonymous and wildcard sites
+                # count towards the private inventory, not the public catalog.
+                hosts = tuple(dict.fromkeys(h for m in match for h in m.get("host", hosts)))
             for matcher in match:
-                hosts = tuple(matcher.get("host", hosts))
+                if not complete:
+                    hosts = tuple(matcher.get("host", hosts))
                 paths += tuple(matcher.get("path", []))
                 # Some deployments match MCP endpoints with a CEL expression.
                 if "/mcp" in str(matcher.get("expression", "")):
                     paths += ("/mcp",)
             if obj.get("handler") == "reverse_proxy":
                 if (
-                    len(hosts) != 1
+                    (not complete and len(hosts) != 1)
                     or not obj.get("upstreams")
-                    or obj.get("dynamic_upstreams")
+                    or "dynamic_upstreams" in obj
                 ):
                     raise ValueError(
                         "Review the new proxy configuration before publishing"
                     )
                 for upstream in obj["upstreams"]:
                     target = upstream["dial"]
+                    if (not isinstance(target, str) or not 0 < len(target) <= 512
+                            or not target.isprintable() or "{" in target or "}" in target):
+                        raise ValueError("Static dial address required")
                     ref = aliases.get(target, ("unreviewed", target)) if pins else target
-                    found[(hosts[0], ref)].update(paths or ("/",))
+                    for host in hosts or (None,):
+                        found[(host, ref)].update(paths or ("/",))
             for key, item in obj.items():
                 if key == "named_routes":
                     # A named route may reuse an already reviewed service.
                     # Do not classify it as another public host.
                     for name, node in item.items():
-                        if name not in NAMED_ROUTES:
+                        if not complete and name not in NAMED_ROUTES:
                             raise ValueError("Review the named routes")
                         visit(node, (("named", name),), ())
                 else:
                     visit(item, hosts, paths)
 
     visit(config["apps"]["http"]["servers"])
+    if complete:
+        if not found or len({target for _, target in found}) > 1024:
+            raise ValueError("Invalid Caddy upstream count")
+        return found
     for key in list(found):
         host, target = key
         if isinstance(host, tuple):
@@ -215,8 +231,10 @@ def overview():
     history = settings.SITE.get("history_path")
     history_link = (f'<a class="history-link" href="{escape(history)}">{icon("clock")}エラー履歴'
                     f'{icon("arrow")}</a>') if history else ""
+    note = ("保存した Caddyfile から読み取った HTTP 設定と稼働設定を比較し、転送先のアドレスを稼働中の接続先と照合します。"
+            if settings.CADDYFILE else "登録した接続先と自動検出分を合わせて稼働中の接続先と照合します。")
     return layout("overview", Template((HERE / "overview.html").read_text()).substitute(
-        history_link=history_link))
+        history_link=history_link, inventory_note=note))
 
 
 def render(checked, additions=None, available=True):

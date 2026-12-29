@@ -346,6 +346,8 @@ def main():
     if int(os.environ["LISTEN_PID"]) != os.getpid() or os.environ.get("LISTEN_FDS") != "1":
         raise RuntimeError("One private socket is required")
     config = json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"]) / "reference.json").read_text())
+    if settings.CADDYFILE:
+        config["hosts"] = settings.public_scope()["hosts"]
     with Server("", Handler, bind_and_activate=False) as server:
         server.socket.close()
         server.socket = socket.socket(fileno=3)

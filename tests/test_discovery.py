@@ -348,3 +348,117 @@ class Discovery(unittest.TestCase):
             report.side_effect = None
             self.assertEqual(cache.refresh(), [])
             self.assertIn("demo", json.loads(cache.manifest())["pages"])
+
+
+class AutomaticInventory(unittest.TestCase):
+    def setUp(self):
+        self.now = 1800000000
+        self.config = fixture()
+        self.routes = self.config["apps"]["http"]["servers"]["srv"]["routes"]
+        self.private = "unix//run/sample/private.sock"
+        self.routes[0]["handle"][0]["routes"].append(
+            {"match": [{"path": ["/manage/*"]}], "handle": [proxy(self.private)]})
+        self.routes.append({"terminal": True, "match": [{"host": ["identity" + feed.DOMAIN]}],
+                            "handle": [proxy("unix//run/sample/login.sock")]})
+        self.saved = Mock(return_value=discovery.caddy_source.fingerprint(self.config))
+        self.fetch = Mock(return_value=PAGE)
+        self.source = discovery.Catalog(
+            {**SCOPE, "upstreams": []}, None, lambda: self.config, self.fetch, lambda: self.now,
+            saved=self.saved)
+
+    def reload(self):
+        self.now += discovery.WINDOW
+        self.saved.return_value = discovery.caddy_source.fingerprint(self.config)
+        return self.source.read()
+
+    def test_unlisted_additions_are_counted_without_publication(self):
+        card = self.source.read()
+        self.assertTrue(card.verified and card.available and card.configuration_matches)
+        self.assertEqual(set(card.targets), set(PINS.values()) | {
+            TARGET, self.private, "unix//run/sample/login.sock"})
+        self.assertEqual(card.counts()["hosts"], len(build.SITES) + 1)
+        self.assertEqual(card.counts()["expected"], len(card.targets))
+        self.assertEqual(card.additions.keys(), {"demo"})
+        self.assertEqual(card.pages.keys(), {"demo"})
+        self.assertNotIn("identity" + feed.DOMAIN, card.hosts)
+        self.fetch.assert_called_once_with("demo")
+        public = card.html() + json.dumps([card.counts(), card.pages]).encode()
+        for item in ("identity.example.test", "/manage/", "unix//", self.saved.return_value):
+            self.assertNotIn(item.encode(), public)
+        # Same address on another host must count exactly once.
+        self.routes[-1]["handle"][0] = proxy(self.private)
+        other = self.reload()
+        self.assertTrue(other.verified)
+        self.assertEqual(len(other.targets), len(card.targets) - 1)
+        self.routes.pop()
+        self.routes[0]["handle"][0]["routes"].pop()
+        self.assertNotIn(self.private, self.reload().targets)
+
+    def test_same_count_different_dial_and_different_path(self):
+        initial = self.source.read()
+        changed = self.routes[0]["handle"][0]["routes"][-1]
+        changed["handle"][0] = proxy("unix//run/sample/replacement.sock")
+        self.assertIs(self.source.read(), initial)
+        self.saved.assert_called_once()
+        self.now += discovery.WINDOW
+        d = self.source.read()
+        self.assertFalse(d.verified or d.available or d.pages)
+        self.assertIs(d.counts()["configuration_matches"], False)
+        self.assertNotIn(HOST.encode(), d.html())
+        self.assertTrue(self.reload().verified)
+        changed["match"][0]["path"] = ["/new-private/*"]
+        self.now += discovery.WINDOW
+        self.assertIs(self.source.read().configuration_matches, False)
+        self.assertTrue(self.reload().verified)
+        self.routes[0]["handle"][0]["routes"].pop(0)
+        # A stale public path is reported even after both configs agree.
+        d = self.reload()
+        self.assertTrue(d.configuration_matches)
+        self.assertFalse(d.verified)
+
+    def test_source_down_cannot_approve_or_reuse_automatic_hosts(self):
+        self.assertTrue(self.source.read().additions)
+        self.saved.side_effect = TimeoutError("private")
+        self.now += discovery.WINDOW
+        d = self.source.read()
+        self.assertIsNone(d.counts()["configuration_matches"])
+        self.assertFalse(d.available or d.verified or d.targets or d.pages)
+        self.assertNotIn(b"private.sock", d.html())
+        self.saved.side_effect = None
+        self.assertTrue(self.reload().verified)
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_unresolved_upstreams_are_unknown(self):
+        for bad in ({"handler":"reverse_proxy", "dynamic_upstreams":{"source":"srv"}},
+                    proxy("{request.host}:8000"), proxy(""), proxy(None)):
+            with self.subTest(bad=bad):
+                self.routes[-1]["handle"] = [bad]
+                d = self.reload()
+                self.assertFalse(d.available or d.verified or d.additions)
+                self.assertIsNone(d.configuration_matches)
+
+    def test_static_pools_and_unnamed_routes(self):
+        self.routes.append({"handle": [{"handler":"reverse_proxy",
+            "upstreams":[{"dial":self.private},{"dial":"localhost:9000"}]}]})
+        self.routes.append({"match":[{"host":["a.example.test","b.example.test"]}],
+                            "handle":[proxy("localhost:9010")]})
+        self.config["apps"]["http"]["servers"]["srv"]["named_routes"] = {
+            "private": {"handle": [proxy("localhost:9020")]}}
+        auto = self.reload()
+        self.assertTrue(auto.verified)
+        self.assertTrue({"localhost:9000","localhost:9010","localhost:9020"} <= set(auto.targets))
+        self.assertNotIn(b"localhost", auto.html())
+
+    def test_dynamic_candidate_reusing_existing_upstream_stays_private(self):
+        self.routes[0]["handle"][0]["routes"][-1]["handle"] = [proxy(TARGET)]
+        snapshot = self.reload()
+        self.assertTrue(snapshot.verified)
+        self.assertFalse(snapshot.additions)
+        self.assertNotIn(HOST.encode(),snapshot.html())
+
+    def test_private_host_can_share_an_address_without_publishing_an_alias(self):
+        self.routes[-1]["handle"] = [proxy(TARGET)]
+        result = self.reload()
+        self.assertTrue(result.verified)
+        self.assertFalse(result.additions or result.pages)
+        self.assertIn(TARGET, result.targets)

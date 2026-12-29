@@ -1,6 +1,6 @@
 """Build a bounded directory from local Caddy, without making a request to MCP.
 
-The manually reviewed catalog remains an independent baseline. Nothing found
+The upstream inventory is independent of the display rules. Nothing found
 in the config is a public label, path, or image until it passes these checks.
 """
 
@@ -14,8 +14,10 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 
 import build
+import caddy_source
 import feed
 import settings
 
@@ -229,6 +231,8 @@ class Directory:
     targets: tuple
     verified: bool
     available: bool
+    configuration_matches: bool | None = None
+    automatic_inventory: bool = False
 
     @property
     def hosts(self):
@@ -237,10 +241,13 @@ class Directory:
     def counts(self):
         counts = Counter({"MCP": 0, "Web": 0, "API": 0})
         counts.update(row[1] for rows in (build.SITES | self.additions).values() for row in rows)
-        return {"hosts": len(self.hosts), "targets": sum(counts.values()), "kinds": dict(counts),
-                "automatic": len(self.additions), "available": self.available,
-                "checked_at": self.checked, "expected": len(self.targets),
-                "logs": len(self.logs)}
+        result = {"hosts": len(self.hosts), "targets": sum(counts.values()), "kinds": dict(counts),
+                  "automatic": len(self.additions), "available": self.available,
+                  "checked_at": self.checked, "expected": len(self.targets),
+                  "logs": len(self.logs)}
+        if self.automatic_inventory:
+            result["configuration_matches"] = self.configuration_matches
+        return result
 
     def html(self):
         return build.render(datetime.fromtimestamp(self.checked, UTC), self.additions, self.available).encode()
@@ -249,12 +256,20 @@ class Directory:
 class Catalog:
     """Single-flight, request-driven snapshots. No timer or writable site directory."""
 
-    def __init__(self, scope, pins, config=build.read_config, fetch=feed.fetch_root, clock=time.time):
+    def __init__(self, scope, pins, config=build.read_config, fetch=feed.fetch_root, clock=time.time,
+                 saved=None):
         expected = build.TARGET_IDS
-        if (set(pins) != expected or set(pins.values()) != set(scope["upstreams"])
-                or len(pins) != len(scope["upstreams"])
-                or set(scope["hosts"]) != {n + feed.DOMAIN for n in build.SITES}):
+        if set(scope["hosts"]) != {n + feed.DOMAIN for n in build.SITES}:
+            raise ValueError("Mismatch in the public host profile")
+        if pins is None:
+            if scope["upstreams"] or (saved is None and not settings.CADDYFILE):
+                raise ValueError("A saved Caddyfile is required for automatic inventory")
+            self.saved = saved if saved is not None else caddy_source.read
+        elif (saved is not None or set(pins) != expected or set(pins.values()) != set(scope["upstreams"])
+              or len(pins) != len(scope["upstreams"])):
             raise ValueError("Mismatch in the private reviewed baseline")
+        else:
+            self.saved = None
         self.scope, self.pins = scope, pins
         self.config, self.fetch, self.clock = config, fetch, clock
         self.lock = threading.Lock()
@@ -272,10 +287,26 @@ class Catalog:
             except IGNORED:
                 self.cache.clear()
                 self.current = Directory(now, {}, {}, tuple(self.scope["logs"]),
-                                         tuple(self.scope["upstreams"]), False, False)
+                                         tuple(self.scope["upstreams"]), False, False,
+                                         automatic_inventory=self.saved is not None)
             return self.current
 
     def discover(self, config, now):
+        configured = None
+        reserved = set(self.scope["upstreams"])
+        if self.saved is not None:
+            # Neither this comparison nor the runtime address check depends
+            # on whether an endpoint is eligible for public display.
+            if self.saved() != caddy_source.fingerprint(config):
+                self.cache.clear()
+                return Directory(now, {}, {}, tuple(self.scope["logs"]), (),
+                                 False, False, configuration_matches=False, automatic_inventory=True)
+            configured = build.inventory(config, complete=True)
+            # Another host's use of the same backend may be access-controlled.
+            # Keep shared dials in the totals without inferring a public alias.
+            uses = Counter(dial for _, dial in configured)
+            reserved = {dial for host, dial in configured
+                        if host in self.scope["hosts"] or uses[dial] > 1}
         found = candidates(config)
         if len(found) + len(build.SITES) > MAX_HOSTS:
             raise ValueError("Too many sites")
@@ -303,7 +334,7 @@ class Catalog:
         additions, pages, extra = {}, {}, []
         logs = list(self.scope["logs"])
         for label, (_, _, (rows, addresses, public)) in self.cache.items():
-            if set(addresses) & set(self.scope["upstreams"]):
+            if set(addresses) & reserved:
                 continue
             additions[label] = rows
             pages[label] = public
@@ -311,11 +342,23 @@ class Catalog:
             name = extra_log(config, found[label][0], label)
             if name and name not in logs:
                 logs.append(name)
-        verified = True
-        try:
-            build.verify(config, self.pins, extra)
-        except IGNORED:
-            verified = False
-        targets = set(self.scope["upstreams"]) | {a for _, a in extra}
+        if configured is not None:
+            targets = {dial for _, dial in configured}
+            # A stale display entry must still be reported, even when the
+            # operator saved and reloaded the same change successfully.
+            paths = {}
+            for (host, _), patterns in configured.items():
+                paths.setdefault(host, set()).update(patterns)
+            verified = all(any(fnmatchcase(path, pat) for pat in paths.get(label + feed.DOMAIN, ()))
+                           for label, rows in build.SITES.items() for _, _, _, path in rows)
+        else:
+            verified = True
+            try:
+                build.verify(config, self.pins, extra)
+            except IGNORED:
+                verified = False
+            targets = reserved | {a for _, a in extra}
         return Directory(now, additions, feed.validate(pages), tuple(sorted(logs)),
-                         tuple(sorted(targets)), verified, True)
+                         tuple(sorted(targets)), verified, True,
+                         configuration_matches=True if configured is not None else None,
+                         automatic_inventory=configured is not None)

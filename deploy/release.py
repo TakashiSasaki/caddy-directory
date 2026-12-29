@@ -22,13 +22,21 @@ import settings
 
 
 def units(system):
+    automatic = bool(settings.CADDYFILE)
     values = {
         "@ACCOUNT@": system["account"], "@GROUP@": system["group"],
         "@LOG_DIR@": system["log_dir"], "@PREVIEW_DIR@": system["preview_dir"],
         "@HIDE_DIRS@": "".join("-" + p + " " for p in system.get("hide_dirs", [])),
+        "@SOURCE_SOCKET@": ("\nWants=caddy-directory-source.socket\nAfter=caddy-directory-source.socket"
+                            if automatic else ""),
+        "@FIXED_CREDENTIALS@": ("" if automatic else
+                                "LoadCredential=pins.json:/etc/caddy-directory/pins.json\n"
+                                "LoadCredential=scope.json:/etc/caddy-directory/scope.json"),
     }
     result = {}
     for file in sorted((ROOT / "deploy/units").glob("*.in")):
+        if not automatic and file.name.startswith("caddy-directory-source"):
+            continue
         text = file.read_text()
         for marker, val in values.items():
             text = text.replace(marker, val)

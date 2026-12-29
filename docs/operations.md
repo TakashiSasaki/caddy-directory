@@ -16,6 +16,7 @@ Automatic discovery requires a domain whose Caddy routes **and** landing pages y
 | --- | --- | --- |
 | Caddy | Static files under `/opt/caddy-directory/current/web` and three local HTTP sockets | HTTPS website |
 | `caddy-status` | Caddy account, loopback admin API, local HTTP/HTTPS, read-only logs | `/status.json`, `/proxies/` and a private feed of approved labels, stylesheet paths and page digests |
+| `caddy-directory-source@` | Optional socket-activated helper, Caddy account, read-only Caddyfile and imports, private network namespace | One digest of the saved HTTP server configuration on a local socket |
 | `caddy-dns` | Dynamic user, private feed and expected public addresses | `/dns.json` with counts for A and AAAA queries to Google and Cloudflare over HTTPS |
 | `caddy-previews` | Dynamic user, private feed, loopback HTTPS and an isolated browser | `/previews.json` and cached WebP images |
 | `caddy-jail-counts@` | Optional short-lived root helper, local Fail2ban client, output-only socket | Aggregates used by `/status.json?view=fail2ban` |
@@ -32,29 +33,38 @@ The example targets Linux with Python 3.12, systemd with socket activation and `
 
 ## 2. Keep the deployment inputs separate
 
-Run these commands from the checkout, as an operator. Use a new private directory. The minimal example already matches the socket paths in the [sample Caddyfile](../deploy/Caddyfile.example).
+Run these commands from the checkout, as an operator. Use a new private directory. The [automatic profile](../examples/automatic.json) works with the [sample Caddyfile](../deploy/Caddyfile.example).
 
 ```sh
 umask 077
 inputs=$(mktemp -d)
-cp examples/minimal.json "$inputs/site.json"
-cp examples/targets.example.json "$inputs/targets.json"
+cp examples/automatic.json "$inputs/site.json"
 printf '[]\n' > "$inputs/addresses.json"
 export CADDY_DIRECTORY_CONFIG="$inputs/site.json"
 ```
 
-Edit all three files before proceeding. Replace `example.test` with your public DNS domain. Supply a nonempty JSON array of your actual public IPv4 or IPv6 address strings in `addresses.json`. All hosts use this set for comparison. Use `targets.json` to map every unique service and optional probe ID to a distinct, exact Caddy upstream `dial` string. No private addresses belong in public display names.
+Edit both files before proceeding. Replace `example.test` with your public DNS domain. Supply a nonempty JSON array of your actual public IPv4 or IPv6 address strings in `addresses.json`. All listed hosts use this set for comparison. Keep private addresses out of public display names.
+
+### Automatic inventory
+
+Point `caddyfile.path` at the **same absolute Caddyfile path** used for reloads. Set `caddyfile.binary` to the trusted Caddy executable with the same modules. The dedicated account must be able to read the configuration and imports and execute that binary. Protect both paths and the profile from untrusted writers. The adapter runs without network access. Set `working_directory` inside `caddyfile` if the service uses a different working directory from the Caddyfile's parent. Set `runtime_directory` if the file uses an XDG runtime directory placeholder. Both fields take absolute paths. The helper supplies a minimal environment and does not inherit arbitrary service secrets. Other required environment substitutions or modules that generate different settings on every adaptation can prevent a match.
+
+On demand, at most once per 30-second catalog window per process, the helper runs `caddy adapt`. Only a digest of the resulting `apps.http.servers` crosses the private socket. Mapping order is ignored, while route order and matchers matter. The status process computes the same digest for the active admin configuration. If the two agree, it extracts all distinct static upstream dial strings, including private handlers, named routes, pools and shared backends, and checks them against `/reverse_proxy/upstreams`. It also checks that each manually displayed service still has a corresponding host and representative path.
+
+The public list has its own admission checks. An added private proxy can increase the upstream count without increasing the number of displayed services. An edit pending reload produces a discrepancy. A missing source, an unresolvable dial placeholder or a dynamic upstream source makes the inventory unavailable. Both conditions suspend automatic additions. The comparison covers HTTP servers only. Simultaneous identical changes to disk and runtime are accepted, so this mode cannot detect an unauthorized change applied to both.
 
 The [full example](../examples/site.json) and [validator](../settings.py) cover the following fields.
 
 | Field | Meaning |
 | --- | --- |
 | `domain`, `directory` | Lowercase domain without a trailing dot and the directory's one-label key in `sites` |
+| `caddyfile` | Optional object with `binary`, `path`, optional `working_directory` and `runtime_directory`. Its presence selects automatic inventory. |
 | `sites.<label>.services` | One entry per distinct backend with unique `id`, `kind` (`MCP`, `Web` or `API`), public `name` and representative `path`. A final `*` marks a prefix. |
+| `access_log`, `first_entry` | Optional per-site log basename in the configured log directory and Unix timestamp of the first record. Applies to sites other than the directory. |
 | `preview` | Per-site public thumbnail configuration. Set `title` and explicit paths in `assets`. Optional `aliases` map request paths to approved assets. Enable `javascript` only for reviewed pages. Increment `revision` to refresh cached output after changes. |
 | `restricted` | Forbid previews and label the entry as restricted while still displaying the service rows |
-| `probe` | Optional shared monitoring target with `id` and a `paths` map by site label. Excluded from displayed service rows. |
-| `named_routes` | Map from reviewed Caddy named routes to existing service IDs |
+| `probe` | Fixed mode only. Optional shared monitoring target with `id` and `paths` by site label. Excluded from displayed service rows. |
+| `named_routes` | Fixed mode only. Map from reviewed Caddy named routes to existing service IDs |
 | `jails` | Jail names approved for the aggregate screen. Other jails contribute only combined counts. |
 | `header_link`, `history_path` | Optional public HTTPS link and local error history path |
 | `system` | Service account and group, log and browser directories, optional extra `hide_dirs` for systemd |
@@ -62,9 +72,14 @@ The [full example](../examples/site.json) and [validator](../settings.py) cover 
 Prepare the private credentials. The output directory must be new. The live services use `CREDENTIALS_DIRECTORY/site.json` in preference to the operator environment variable. Invalid inputs fail closed. With neither source set, building and testing use fixtures and the live services refuse startup.
 
 ```sh
-python3 -IB status/configure.py --prepare "$inputs/reviewed" \
-  --targets "$inputs/targets.json" --addresses "$inputs/addresses.json"
+python3 -IB status/configure.py --prepare "$inputs/reviewed" --addresses "$inputs/addresses.json"
 ```
+
+### Fixed inventory and upgrades
+
+For a separate allowlist, omit `caddyfile` as in the [fixed example](../examples/minimal.json). Copy [targets.example.json](../examples/targets.example.json) into your private directory as `targets.json`. Map each service and probe ID to its unique dial string. Add `--targets "$inputs/targets.json"` to the preparation command. This mode consumes `scope.json`, `pins.json` and `reference.json`. It reports unlisted upstreams as discrepancies.
+
+To migrate to automatic inventory, add `caddyfile` to your private site profile. Move nonstandard log basenames and first-entry timestamps into the relevant site entries. An existing `reference.json` still supplies the DNS addresses. The DNS host list is now derived from the profile and approved discoveries. Keep the old credentials for rollback. The new units do not load `scope.json` or `pins.json`. Check `python3 -IB status/configure.py --direct` as the unprivileged Caddy account, rebuild the release and install the new units.
 
 ## 3. Build and inspect a release
 
@@ -94,6 +109,9 @@ sudo chmod -R u=rwX,go=rX "$base/releases/$rev"
 sudo ln -s "releases/$rev" "$base/current"
 sudo install -m 0644 "$stage"/units/*.socket "$stage"/units/*.service /etc/systemd/system/
 sudo systemctl daemon-reload
+if [ -f "$stage/units/caddy-directory-source.socket" ]; then
+  sudo systemctl enable --now caddy-directory-source.socket
+fi
 sudo systemctl enable --now caddy-catalog.socket caddy-status.socket caddy-dns.socket caddy-previews.socket
 ```
 
@@ -101,9 +119,11 @@ If using Fail2ban, also run `sudo systemctl enable --now caddy-jail-counts.socke
 
 ## 4. Verify and maintain the installation
 
-Run `python3 -IB status/configure.py` with the profile still selected. This checks the live catalog against the private baseline, reading the three protected reference files directly or through `sudo -n cat`. A nonzero result calls for review. Check the overview, proxy list, TLS, DNS and, when enabled, jail summaries. `python3 -B tests/public.py` also checks deployed bytes, headers, current upstreams and WebP files on a live installation matching the sample routes. It needs `ffprobe` for images and makes real requests to the published names.
+Run `python3 -IB status/configure.py` with the profile still selected as the Caddy account. Automatic mode uses the output-only socket. `--direct` runs the configured trusted binary locally for troubleshooting. Fixed mode reads the three protected credentials directly or through `sudo -n cat`. A nonzero result calls for review. Use `--routes` only at a private terminal. It prints host and path groups, including private routes. The labels indicate a representative path match for the group, not an access-control decision.
 
-A new dial address on a reviewed hostname raises a mismatch. Compare the live routes locally before revising the inventory. For updates, package a new clean revision, preserve the previous release and profile, verify the new files, install any changed units and switch `current` atomically. Reload systemd if the units changed and restart the affected services so credentials are reread. Roll back the link, credentials and units together if checks fail. Never serve the checkout, unit templates or input directory.
+Check the overview, proxy list, TLS, DNS and, when enabled, jail summaries. `python3 -B tests/public.py` also checks deployed bytes, headers, current upstreams and WebP files on a live installation matching the sample routes. It needs `ffprobe` for images and makes real requests to the published names.
+
+For updates, package a new clean revision, preserve the previous release and profile, verify the new files, install any changed units and switch `current` atomically. Reload systemd if the units changed and restart the affected services so credentials are reread. Roll back the link, credentials and units together if checks fail. Never serve the checkout, unit templates or input directory.
 
 ## Discovery
 

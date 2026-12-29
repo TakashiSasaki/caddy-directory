@@ -2,7 +2,7 @@
 
 [日本語で読む](docs/ja.md) · [Deployment guide](docs/operations.md) · [MIT license](LICENSE)
 
-Caddy Directory shows which services a Caddy server publishes and flags differences between the live proxy configuration and a reviewed inventory. It combines a searchable directory, an operations dashboard and an optional Fail2ban summary in a Japanese-language web app.
+Caddy Directory shows which services a Caddy server publishes. It can build the upstream inventory directly from Caddy, check it against the saved Caddyfile and flag reload discrepancies. It combines a searchable directory, an operations dashboard and an optional Fail2ban summary in a Japanese-language web app.
 
 ![A synthetic Caddy directory showing search, filters, DNS, preview images and a newly discovered MCP host](docs/directory.png)
 
@@ -30,17 +30,19 @@ The installable app keeps the last public directory searchable offline. Live sta
 
 1. The status service reads Caddy's active JSON configuration on loopback. It considers exact HTTPS hosts under the configured domain with a static landing page and a recognized local proxy route.
 2. It requests only the root page through local Caddy with the candidate hostname and TLS verification. An MCP page must document `/mcp` and identify itself in the title. An explicit public marker also supports documented `/api/status` or `/status.json` routes.
-3. Accepted names appear with **自動検出**. The directory checks the live proxy inventory independently. A new backend on an existing reviewed host can produce a warning without publishing its address or adding a new entry.
+3. Accepted names appear with **自動検出**. Inventory checks also cover private routes and services without a public landing page. Their addresses stay private.
 
 Discovery runs on demand. The catalog is cached for 30 seconds and accepted pages for up to five minutes. The [deployment guide](docs/operations.md) describes opt-out, caching, limitations and the checks to run before giving the page a public audience.
 
 ## Use your own configuration
 
-Start with [a minimal profile](examples/minimal.json) and the matching [Caddyfile example](deploy/Caddyfile.example). Keep real inputs outside the checkout. `CADDY_DIRECTORY_CONFIG` selects a JSON file for operator commands. Services load credentials through systemd. A live service refuses the example domain.
+Start with the [automatic inventory profile](examples/automatic.json) and the [Caddyfile example](deploy/Caddyfile.example). The status service compares the saved and active HTTP configurations, extracts distinct static proxy addresses and checks the running upstream set. Adding an internal route requires only the usual Caddy configuration change and reload. The public directory still uses separate publication rules.
+
+For an independently pinned list of upstreams, use the [fixed inventory profile](examples/minimal.json). Keep real inputs outside the checkout. `CADDY_DIRECTORY_CONFIG` selects a JSON file for operator commands. Services load credentials through systemd. A live service refuses the example domain.
 
 ```sh
-CADDY_DIRECTORY_CONFIG=examples/minimal.json python3 -IB build.py
-CADDY_DIRECTORY_CONFIG=examples/minimal.json python3 -IB build.py --check
+CADDY_DIRECTORY_CONFIG=examples/automatic.json python3 -IB build.py
+CADDY_DIRECTORY_CONFIG=examples/automatic.json python3 -IB build.py --check
 ```
 
 This builds static files under `web/`. The live directory, status, DNS and thumbnail APIs need the [Linux services](docs/operations.md). Serve only the generated `web/` directory. Review hostnames, service names, paths, optional links, jail names and preview contents as public information.

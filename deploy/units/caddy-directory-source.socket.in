@@ -1,0 +1,14 @@
+[Unit]
+Description=Output-only Caddyfile comparison socket
+
+[Socket]
+ListenStream=/run/caddy-directory-source.sock
+SocketUser=@ACCOUNT@
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+Backlog=3
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

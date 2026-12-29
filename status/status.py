@@ -47,7 +47,7 @@ def scope(data):
         or not all(HOST.fullmatch(x) for x in hosts)
         or len(logs) != len(hosts) - 1
         or not all(LOG.fullmatch(x) for x in logs)
-        or not 1 <= len(targets) <= 128
+        or not (len(targets) == 0 if settings.CADDYFILE else 1 <= len(targets) <= 128)
         or not all(isinstance(x, str) and x for x in targets)
         or any(len(items) != len(set(items)) for items in (hosts, logs, targets))
     ):
@@ -313,8 +313,11 @@ def main():
     ):
         raise RuntimeError("Both private systemd sockets are required")
     base = Path(os.environ["CREDENTIALS_DIRECTORY"])
-    config = json.loads((base / "scope.json").read_bytes())
-    pins = json.loads((base / "pins.json").read_bytes())
+    if settings.CADDYFILE:
+        config, pins = settings.public_scope(), None
+    else:
+        config = json.loads((base / "scope.json").read_bytes())
+        pins = json.loads((base / "pins.json").read_bytes())
     catalog = discovery.Catalog(scope(config), pins)
     sockets = {s.getsockname(): s for s in (socket.socket(fileno=3), socket.socket(fileno=4))}
     with (listener(sockets["/run/caddy-status.sock"], Handler) as server,

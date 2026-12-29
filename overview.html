@@ -106,7 +106,7 @@
         <div class="totals"><b id="host-total">—</b> ホスト <b id="target-total">—</b> 転送先</div>
         <div class="kinds"><span id="kind-MCP">MCP —</span><span id="kind-Web">Web —</span><span id="kind-API">API —</span></div>
         <p id="automatic"></p>
-        <p id="catalog-status">稼働設定と一覧を照合中</p>
+        <p id="catalog-status">転送先を照合中</p>
         <a class="open-proxies" href="/proxies/">転送先一覧を開く <svg aria-hidden="true"><use href="#forward"/></svg></a>
       </section>
     </div>
@@ -114,9 +114,9 @@
       <details>
         <summary>確認方法と判定基準</summary>
         <p>HTTPS と転送はこのサイトのトップ、TLS は全掲載ホストについて、このサーバー内からホスト名を指定して確認します。外部からの到達性や個々のアプリケーションの稼働は別途確認が必要です。</p>
-        <p>公開 DNS は Google と Cloudflare で照会し、登録済みの公開 IP と比較します。転送先の照合には、一覧に掲載していない監視用の共通接続先も含めます。</p>
+        <p>公開 DNS は Google と Cloudflare で照会し、登録済みの公開 IP と比較します。ホスト数と転送先数は一覧の掲載分です。照合では一覧に載せていない接続先も含め、複数のルートで共有する接続先は1件と数えます。</p>
         <p>証明書の期限が14日以内、直近5分に5xxが発生、ファイル記述子の使用率が80%以上、または DNS・転送先に差異がある場合は「要確認」です。計測不能や欠測があればその旨を表示します。</p>
-        <p>公開トップページと転送ルールを確認できた新しい MCP サーバーを、一覧の閲覧時や稼働状況の更新時に自動で掲載します。接続先の変更や掲載対象外の転送先がある場合は差異を表示します。</p>
+        <p>公開トップページと転送ルールを確認できた新しい MCP サーバーを、一覧の閲覧時や稼働状況の更新時に自動で掲載します。$inventory_note</p>
         <p>集計グラフの対象は、当サイトを除く集計対象のアクセスログです。エラー履歴には当サイトも含みます。時刻は UTC、集計は直近の完了した分までです。応答時間 p95 は95%の応答が収まる時間で、長時間の接続も含みます。送信量は応答本文の合計です。</p>
         <p id="source-times"></p>
         <p><a href="/status.json">稼働状況 JSON</a>　<a href="/dns.json">DNS 情報 JSON</a></p>

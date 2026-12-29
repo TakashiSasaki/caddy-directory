@@ -58,7 +58,9 @@
     const d = v.directory;
     if (!d || ![d.hosts,d.targets,d.automatic,d.expected,d.logs,d.checked_at].every(whole) ||
         !d.hosts || d.hosts > 64 || d.automatic > d.hosts || d.logs >= d.hosts ||
-        typeof d.available !== "boolean" || !d.kinds || !["MCP","Web","API"].every(k=>whole(d.kinds[k])) ||
+        typeof d.available !== "boolean" ||
+        ("configuration_matches" in d && ![null,true,false].includes(d.configuration_matches)) ||
+        !d.kinds || !["MCP","Web","API"].every(k=>whole(d.kinds[k])) ||
         d.kinds.MCP+d.kinds.Web+d.kinds.API !== d.targets) return null;
     hostCount = d.hosts;
     const p = v.process, t = v.certificates;
@@ -277,10 +279,20 @@
       put(key,!result ? "—" : result.ok ? success : result.code+" 要確認",!result ? "" : result.ok ? "ok" : "bad");
     }
     const catalog = data?.upstreams;
-    const matched = catalog && catalog.matches && catalog.count === directory.expected;
-    if (!catalog) unknown.push("転送先の照合");
-    else if (!matched) warnings.push("稼働中の転送先と一覧に差があります。");
-    put("catalog-status",!catalog ? "稼働設定は未確認" : matched ? "稼働中の転送先と一致" : "稼働中の転送先と差異あり", !catalog ? "" : matched ? "ok":"warn");
+    const source = directory?.configuration_matches;
+    if (source === false) {
+      warnings.push("保存した Caddyfile と稼働中の HTTP 設定に差があります。");
+      put("catalog-status","保存設定と稼働設定に差異あり","warn");
+    } else if (!catalog || !directory?.available || source === null) {
+      unknown.push("転送先の照合");
+      put("catalog-status","転送先の照合は未確認");
+    } else if (!catalog.matches || catalog.count !== directory.expected) {
+      warnings.push("設定と稼働中の接続先、または掲載したパスに差があります。");
+      put("catalog-status","接続先または掲載パスに差異あり","warn");
+    } else {
+      put("catalog-status",source === true ?
+        "保存設定と稼働設定が一致 · "+catalog.count+" 接続先" : "稼働中の転送先と一致","ok");
+    }
 
     const hour = data?.traffic?.hour;
     if (data?.traffic && data.traffic.day.logs_complete < data.traffic.day.logs_expected &&

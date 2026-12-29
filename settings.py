@@ -77,7 +77,12 @@ def validate_preview(item):
 
 def validate(data):
     fields(data, ["domain", "directory", "sites"],
-           ["header_link", "history_path", "jails", "system", "probe", "named_routes"])
+           ["header_link", "history_path", "jails", "system", "probe", "named_routes", "caddyfile"])
+    if "caddyfile" in data:
+        source = data["caddyfile"]
+        fields(source, ["path", "binary"], ["working_directory", "runtime_directory"])
+        for item in source.values():
+            check(path(item) and not item.endswith("/"), "Caddyfile source path")
     check(hostname(data["domain"]) and len(data["domain"]) <= 189, "domain")
     sites = data["sites"]
     check(isinstance(sites, dict) and 1 <= len(sites) <= 64 and
@@ -105,10 +110,20 @@ def validate(data):
             check(matches(ACCOUNT, item) and item != "root", "service account")
         else:
             check(path(item) and item.count("/") >= 2 and not item.endswith("/"), "service paths")
-    ids = set()
+    ids, logs = set(), set()
     for label, spec in sites.items():
         check(matches(LABEL, label), "site label")
-        fields(spec, ["services"], ["preview", "restricted"])
+        fields(spec, ["services"], ["preview", "restricted", "access_log", "first_entry"])
+        if label == data["directory"]:
+            check(not {"access_log", "first_entry"}.intersection(spec), "directory log")
+        else:
+            log = spec.get("access_log", label + "-access.log")
+            check(isinstance(log, str) and re.fullmatch(r"[a-z0-9-]{1,128}\.log", log)
+                  and log not in logs, "access log basename")
+            logs.add(log)
+            first = spec.get("first_entry")
+            if "first_entry" in spec:
+                check(type(first) in (int, float) and 0 < first < 2**53, "first log entry")
         check(type(spec.get("restricted", False)) is bool, "restricted flag")
         if "preview" in spec:
             check(not spec.get("restricted"), "restricted preview")
@@ -157,6 +172,7 @@ def require_live():
 
 SOURCE = configuration()
 SITE = load(SOURCE if SOURCE is not None else EXAMPLE)
+CADDYFILE = SITE.get("caddyfile")
 DOMAIN = "." + SITE["domain"]
 DIRECTORY = SITE["directory"]
 HOST = re.compile(LABEL.pattern + re.escape(DOMAIN))
@@ -164,3 +180,17 @@ SYSTEM = DEFAULT_SYSTEM | SITE.get("system", {})
 PREVIEWS = {name: spec["preview"] for name, spec in SITE["sites"].items() if "preview" in spec}
 RESTRICTED = frozenset(name for name, spec in SITE["sites"].items() if spec.get("restricted"))
 PUBLIC_JAILS = tuple(SITE.get("jails", []))
+
+
+def public_scope():
+    """The display profile controls log reads. Adapted routes never provide file paths."""
+    logs, first = [], {}
+    for label, spec in SITE["sites"].items():
+        if label == DIRECTORY:
+            continue
+        log = spec.get("access_log", label + "-access.log")
+        logs.append(log)
+        if "first_entry" in spec:
+            first[log] = spec["first_entry"]
+    return {"hosts": sorted(label + DOMAIN for label in SITE["sites"]),
+            "logs": sorted(logs), "first_entry": first, "upstreams": []}

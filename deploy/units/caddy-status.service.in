@@ -3,7 +3,7 @@ Requires=caddy-catalog.socket
 After=caddy-catalog.socket
 Description=Aggregate Caddy health and traffic on request
 Requires=caddy-status.socket
-After=caddy-status.socket
+After=caddy-status.socket@SOURCE_SOCKET@
 
 [Service]
 LoadCredential=site.json:/etc/caddy-directory/site.json
@@ -11,9 +11,8 @@ Type=exec
 User=@ACCOUNT@
 Group=@GROUP@
 Sockets=caddy-status.socket caddy-catalog.socket
-LoadCredential=pins.json:/etc/caddy-directory/pins.json
 ExecStart=/usr/bin/python3 -IBu /opt/caddy-directory/current/status/status.py
-LoadCredential=scope.json:/etc/caddy-directory/scope.json
+@FIXED_CREDENTIALS@
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes

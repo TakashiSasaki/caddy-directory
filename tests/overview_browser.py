@@ -124,6 +124,9 @@ def run(b):
     if not exp.upstreams["matches"]:
         expect(page.locator("#catalog-status")).to_contain_text("差異")
         expect(page.locator("#verdict")).to_have_text("要確認")
+    elif exp.counts.get("configuration_matches"):
+        expect(page.locator("#catalog-status")).to_contain_text("保存設定と稼働設定が一致")
+        expect(page.locator("#catalog-status")).to_contain_text(str(exp.upstreams["count"]) + " 接続先")
     assert page.locator("article,#q,#dns-panel").count() == 0
     assert page.locator("#bars button").count() == 12
     assert page.locator("nav a[aria-current]").get_attribute("href") == "/"
@@ -171,6 +174,18 @@ def run(b):
         sample["certificates"]["checked_at"] = sample["checked_at"]
         changes["/status.json"] = sample
         return sample
+
+    simulated = altered()
+    simulated["directory"].update(configuration_matches=False, available=False)
+    simulated["upstreams"] = None
+    refresh()
+    expect(page.locator("#verdict")).to_have_text("要確認")
+    expect(page.locator("#catalog-status")).to_contain_text("保存設定と稼働設定に差異")
+    simulated = altered()
+    simulated["directory"].update(configuration_matches=None, available=False)
+    simulated["upstreams"] = None
+    refresh()
+    expect(page.locator("#catalog-status")).to_contain_text("照合は未確認")
 
     simulated = altered()
     simulated["certificates"]["expires_first"] = int(time.time()) + 3600 * 24 * 5
