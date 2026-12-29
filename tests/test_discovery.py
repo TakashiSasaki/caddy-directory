@@ -497,6 +497,30 @@ class AutomaticInventory(unittest.TestCase):
         self.assertFalse(self.reload().pages)
         self.fetch.assert_called_once()
 
+    def test_explicit_log_exclusion_for_published_guide(self):
+        self.protected_site()
+        policy = self.config["apps"]["http"]["servers"]["srv"]["logs"]
+        policy.clear()
+        for skip in ([], HOST, ["*.example.test"], ["other.example.test"]):
+            policy["skip_hosts"] = skip
+            self.assertNotIn("logs_excluded", self.reload().counts())
+        policy["skip_hosts"] = [HOST]
+        result = self.reload()
+        self.assertTrue(result.verified)
+        self.assertIn(HOST, result.hosts)
+        self.assertIn("demo", result.additions)
+        self.assertNotIn("demo-access.log", result.logs)
+        self.assertEqual(result.counts()["logs_excluded"], 1)
+        self.assertNotIn(HOST, json.dumps(result.counts()))
+        # A missing writer for a configured logger must remain unconfirmed.
+        policy["logger_names"] = {HOST: ["missing"]}
+        self.assertNotIn("logs_excluded", self.reload().counts())
+        policy["logger_names"] = {HOST: ["demo"]}
+        policy.pop("skip_hosts")
+        restored = self.reload()
+        self.assertNotIn("logs_excluded", restored.counts())
+        self.assertIn("demo-access.log", restored.logs)
+
     def test_protected_mcp_requires_matching_document_and_saved_source(self):
         self.protected_site()
         page = self.fetch.return_value

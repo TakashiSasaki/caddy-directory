@@ -319,6 +319,7 @@ class Directory:
     available: bool
     configuration_matches: bool | None = None
     automatic_inventory: bool = False
+    logs_excluded: int = 0
 
     @property
     def hosts(self):
@@ -331,6 +332,8 @@ class Directory:
                   "automatic": len(self.additions), "available": self.available,
                   "checked_at": self.checked, "expected": len(self.targets),
                   "logs": len(self.logs)}
+        if self.logs_excluded:
+            result["logs_excluded"] = self.logs_excluded
         if self.automatic_inventory:
             result["configuration_matches"] = self.configuration_matches
         return result
@@ -419,6 +422,7 @@ class Catalog:
         self.cache = {k: v for k, v in results.items() if v}
         additions, pages, extra = {}, {}, []
         logs = list(self.scope["logs"])
+        excluded = 0
         for label, (_, _, (rows, addresses, public)) in self.cache.items():
             # Sharing never implies consent. Only the declaring host can
             # publish its own /mcp after the saved config and page agree.
@@ -427,9 +431,21 @@ class Catalog:
             additions[label] = rows
             pages[label] = public
             extra.extend((label + feed.DOMAIN, a) for a in addresses)
-            name = extra_log(config, found[label][0], label)
+            server, spec = found[label]
+            name = extra_log(config, server, label)
             if name and name not in logs:
                 logs.append(name)
+            elif spec.restricted:
+                # A public guide can share a host with private management
+                # routes. Count only explicit host exclusions in live Caddy.
+                policy = server.get("logs")
+                if not isinstance(policy, dict):
+                    continue
+                skip = policy.get("skip_hosts")
+                loggers = policy.get("logger_names", {})
+                host = label + feed.DOMAIN
+                if isinstance(skip, list) and host in skip and isinstance(loggers, dict) and host not in loggers:
+                    excluded += 1
         if configured is not None:
             targets = {dial for _, dial in configured}
             # A stale display entry must still be reported, even when the
@@ -449,4 +465,4 @@ class Catalog:
         return Directory(now, additions, feed.validate(pages), tuple(sorted(logs)),
                          tuple(sorted(targets)), verified, True,
                          configuration_matches=True if configured is not None else None,
-                         automatic_inventory=configured is not None)
+                         automatic_inventory=configured is not None, logs_excluded=excluded)

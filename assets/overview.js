@@ -57,7 +57,9 @@
     if (!v || v.version !== 1 || !whole(v.checked_at) || v.checked_at < now()-110 || v.checked_at > now()+5) return null;
     const d = v.directory;
     if (!d || ![d.hosts,d.targets,d.automatic,d.expected,d.logs,d.checked_at].every(whole) ||
-        !d.hosts || d.hosts > 64 || d.automatic > d.hosts || d.logs >= d.hosts ||
+        !d.hosts || d.hosts > 64 || d.automatic > d.hosts ||
+        ("logs_excluded" in d && (!whole(d.logs_excluded) || d.logs_excluded > d.automatic)) ||
+        d.logs + (d.logs_excluded ?? 0) >= d.hosts ||
         typeof d.available !== "boolean" ||
         ("configuration_matches" in d && ![null,true,false].includes(d.configuration_matches)) ||
         !d.kinds || !["MCP","Web","API"].every(k=>whole(d.kinds[k])) ||
@@ -208,6 +210,7 @@
     const full = w.logs_complete === w.logs_expected;
     const span = document.createElement("span");
     span.textContent = full ? w.logs_expected+"ホストのアクセスログ" : "一部欠測 · 全期間を確認できたログ "+w.logs_complete+" / "+w.logs_expected;
+    if (data.directory.logs_excluded) span.textContent += " · 記録対象外 "+data.directory.logs_excluded+" ホスト";
     if (whole(w.logs_added) && w.logs_added) span.textContent += "（期間内に "+w.logs_added+" 件の配信開始）";
     const end = short(w.from).slice(0,5) === short(w.until).slice(0,5) ? hhmm(w.until) : short(w.until);
     put("coverage",short(w.from)+" – "+end+" UTC　"+(w.seconds===300 ? "5分" : "1時間")+"ごと",full ? "" : "warn");
@@ -224,7 +227,7 @@
     put("automatic",!directory ? "" : directory.available ?
       "自動検出 "+directory.automatic+" ホスト · "+hhmm(directory.checked_at)+" UTC 確認" :
       "自動検出は未確認 · 登録済みホストのみ");
-    if (directory && directory.logs !== hostCount-1) unknown.push("一部のホストのログ設定");
+    if (directory && directory.logs + (directory.logs_excluded ?? 0) !== hostCount-1) unknown.push("一部のホストのログ設定");
     if (p) {
       const secs = data.checked_at - p.started_at;
       const days = Math.floor(secs/86400), hours = Math.floor(secs/3600)%24, minutes = Math.floor(secs/60)%60;

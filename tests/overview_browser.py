@@ -175,6 +175,17 @@ def run(b):
         changes["/status.json"] = sample
         return sample
 
+    if exp.counts.get("logs_excluded"):
+        count = exp.counts["logs_excluded"]
+        expect(page.locator("#coverage")).to_contain_text(f"記録対象外 {count} ホスト")
+        simulated = altered()
+        missing = simulated["directory"].pop("logs_excluded")
+        refresh()
+        expect(page.locator("#warning")).to_contain_text("一部のホストのログ設定")
+        simulated["directory"]["logs_excluded"] = missing
+        refresh()
+        expect(page.locator("#coverage")).to_contain_text(f"記録対象外 {count} ホスト")
+
     simulated = altered()
     simulated["directory"].update(configuration_matches=False, available=False)
     simulated["upstreams"] = None

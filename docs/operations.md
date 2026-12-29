@@ -167,4 +167,6 @@ handle @guide {
 
 3. Include `<meta name="caddy-directory" content="public">`, a title containing MCP, a visible heading and visible text documenting `/mcp` on the root page. The guide must be readable without authentication.
 
+For an automatically discovered restricted guide, the dashboard counts a host as excluded from traffic totals when Caddy lists the exact hostname in `logs.skip_hosts` and has no named logger for it. It still checks the host's DNS, TLS and upstream. Missing log files and unrecognized log writers remain unconfirmed.
+
 The saved and active HTTP configurations must match. The header declares the intended listing policy. It does not enforce access control. The directory requests the public page and its approved preview stylesheets without making an MCP call. An unmarked alias stays subject to the default shared-backend exclusion, and the backend still counts once in the inventory. To withdraw the guide, set its HTML marker to `private`. Previously cached copies may remain.
