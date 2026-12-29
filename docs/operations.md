@@ -169,4 +169,6 @@ handle @guide {
 
 For an automatically discovered restricted guide, the dashboard counts a host as excluded from traffic totals when Caddy lists the exact hostname in `logs.skip_hosts` and has no named logger for it. It still checks the host's DNS, TLS and upstream. Missing log files and unrecognized log writers remain unconfirmed.
 
+When another site on the same HTTP server enables access logging, omitting the site-level `log` directive from the guide puts its hostname in `skip_hosts`. A `log` block with `output discard` still creates a logger. With logging enabled on the guide, `log_skip /mcp` skips only that path. Check the server's `logs` object in the output of `caddy adapt --adapter caddyfile --config /path/to/Caddyfile` before reloading. Keep the full output private.
+
 The saved and active HTTP configurations must match. The header declares the intended listing policy. It does not enforce access control. The directory requests the public page and its approved preview stylesheets without making an MCP call. An unmarked alias stays subject to the default shared-backend exclusion, and the backend still counts once in the inventory. To withdraw the guide, set its HTML marker to `private`. Previously cached copies may remain.

@@ -55,6 +55,6 @@ This builds static files under `web/`. The live directory, status, DNS and thumb
 python3 -B -m unittest discover -s tests
 ```
 
-Tests use fixtures and loopback. Installing Caddy enables extra adapter checks and a disposable HTTP listener on loopback. With Python Playwright and Chromium available, run `python3 -B tests/demo_browser.py` to check all three screens at mobile and desktop widths. Pass `--screenshots docs` to regenerate the images from the local demo. The live checks described in the deployment guide require a configured installation.
+Tests use fixtures and loopback. Installing Caddy enables extra adapter checks and a disposable HTTP listener on loopback. The restricted guide test uses [`log_skip`](https://caddyserver.com/docs/caddyfile/directives/log_skip) on Caddy 2.8 and later, and `skip_log` on earlier Caddy 2 packages. With Python Playwright and Chromium available, run `python3 -B tests/demo_browser.py` to check all three screens at mobile and desktop widths. Pass `--screenshots docs` to regenerate the images from the local demo. The live checks described in the deployment guide require a configured installation.
 
 [MIT License](LICENSE)

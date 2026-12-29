@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,11 @@ handle @landing {
 handle {
   respond 404
 }"""
+        # Caddy renamed skip_log in 2.8. Keep the production spelling on
+        # current versions and exercise the same route on older packages.
+        version = subprocess.check_output([CADDY, "version"], timeout=10)
+        if re.match(rb"v?2\.[0-7]\.", version):
+            config = config.replace("log_skip /mcp", "skip_log /mcp")
         self.check_site(config, True, allow_restricted=True)
         self.check_site(config, False)
         self.check_site(config.replace("header X-Caddy-Directory-MCP restricted", ""),
