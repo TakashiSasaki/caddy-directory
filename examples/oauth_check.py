@@ -47,7 +47,7 @@ def check(client, work):
                                      ({"aud": "https://alpha.example.test/mcp"}, 401), ({"exp": now - 1}, 401)):
                 token = jwt.encode(claims | change, key, algorithm="RS256", headers={"kid": "lab", "typ": "at+jwt"})
                 if expected == 200:
-                    tools(client, "threadpaste", "/mcp", token)
+                    catalog = tools(client, "threadpaste", "/mcp", token)
                 else:
                     headers = JSON_HEADERS | {"Authorization": "Bearer " + token}
                     _, raw = client.request("threadpaste", "/mcp", expected, method="POST",
@@ -57,3 +57,4 @@ def check(client, work):
             issuer.shutdown()
             worker.join(timeout=2)
     print("PASS synthetic OAuth access token, owner, scope, audience and expiration")
+    return catalog

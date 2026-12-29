@@ -36,6 +36,8 @@ python3 -IB examples/integration.py
 
 The lab starts both Go applications and Caddy with a disposable certificate, checks the actual admin configuration and authenticated MCP tool lists, serves the live catalog, then runs eight discovery cases and stops. On success it prints `PASS integration complete`. Run it after changes to a landing page or proxy template. The [optional OAuth check](docs/integration.ja.md#任意の全板管理テスト) exercises all-board access and four refusal cases using a temporary signing key.
 
+With `tunnel-client` on `PATH`, add [`--check-tunnel`](docs/integration.ja.md#stdio-とトンネルの試験) to test the two native stdio servers with a loopback dev proxy. Combine it with `--check-oauth` to compare all three tool catalogs against HTTPS. The test does not use a hosted tunnel or any saved profile.
+
 ## How a new host appears
 
 1. The status service reads Caddy's active JSON configuration on loopback. It considers exact HTTPS hosts under the configured domain with a static landing page and a recognized local proxy route.

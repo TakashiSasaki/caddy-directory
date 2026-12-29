@@ -230,7 +230,7 @@ class LocalClient:
             return response.headers, response.read()
 
 
-def run(work, net, board, caddy, modern, oauth=None):
+def run(work, net, board, caddy, modern, oauth=None, tunnel=None):
     import caddy_source
     import discovery
     import settings
@@ -277,9 +277,12 @@ def run(work, net, board, caddy, modern, oauth=None):
         thread.start()
         stack.callback(thread.join, 2)
         stack.callback(api.shutdown)
-        integration_checks.https(client, tokens, catalog)
+        catalogs = integration_checks.https(client, tokens, catalog)
         if oauth:
-            oauth(client, work)
+            catalogs["all"] = oauth(client, work)
+        if tunnel:
+            import tunnel_check
+            tunnel_check.check(tunnel, work, board, env, catalogs)
         changed = text.replace('== "/mcp"', '== "/mcp" || {http.request.uri} == "/oauth/mcp"')
         extra = adapt(caddy, work / "extra.caddy", changed, env)
         integration_checks.eligibility(live, digest, extra, client)
@@ -292,7 +295,15 @@ def main():
     parser.add_argument("--threadpaste", type=Path, default=ROOT.parent / "threadpaste")
     parser.add_argument("--caddy", default="caddy")
     parser.add_argument("--check-oauth", action="store_true", help="test signed access tokens with a local JWKS fixture")
+    parser.add_argument("--check-tunnel", action="store_true",
+                        help="exercise both stdio servers with a local tunnel-client dev proxy")
     args = parser.parse_args()
+    tunnel = None
+    if args.check_tunnel:
+        tunnel = shutil.which("tunnel-client")
+        if not tunnel:
+            parser.error("Add tunnel-client to PATH to run --check-tunnel")
+        tunnel = str(Path(tunnel).resolve())
     if not sys.platform.startswith("linux") or os.geteuid() == 0:
         parser.error("Run as a non-root Linux user")
     caddy = shutil.which(args.caddy)
@@ -318,7 +329,7 @@ def main():
         except ImportError:
             parser.error("Install PyJWT and cryptography as described in docs/integration.ja.md")
     with TemporaryDirectory(prefix="directory-lab-", dir="/tmp") as temp:
-        run(Path(temp), net, board, caddy, int(match[1]) >= 10, oauth)
+        run(Path(temp), net, board, caddy, int(match[1]) >= 10, oauth, tunnel)
 
 
 if __name__ == "__main__":

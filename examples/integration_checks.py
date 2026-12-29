@@ -56,6 +56,7 @@ def tools(client, label, path, token):
         if label == "netstate":
             client.request(label, path, 204, method="DELETE", headers=headers)
     print("PASS", label, path, len(result), "authenticated tools")
+    return result
 
 
 def https(client, tokens, catalog):
@@ -80,8 +81,8 @@ def https(client, tokens, catalog):
     scoped = "/bbs/alpha/mcp"
     client.request("threadpaste", scoped, 401, method="POST", headers=JSON_HEADERS, body=b"{}")
     print("PASS guides 200, anonymous MCP 401, browser Origin 403, board management paths 404")
-    tools(client, "netstate", "/mcp", tokens[0])
-    tools(client, "threadpaste", scoped, tokens[1])
+    net = tools(client, "netstate", "/mcp", tokens[0])
+    board = tools(client, "threadpaste", scoped, tokens[1])
     client.request("directory", "/previews.json", 404)
     headers, body = client.request("directory", "/proxies/")
     require(headers.get("X-Directory-Page") == "public" and body == catalog.read().html(), "Expected live catalog")
@@ -89,6 +90,7 @@ def https(client, tokens, catalog):
     for hidden in ("/bbs/", "alpha.example.test", "unix//", "issuer.sock", "class=\"thumb\"", *tokens):
         require(hidden.encode() not in body, "Private data or unexpected preview in the directory")
     print("PASS /proxies/ shows Netstate and restricted Threadpaste only as additions")
+    return {"netstate": net, "board": board}
 
 
 def eligibility(live, digest, extra, client):

@@ -52,8 +52,8 @@ cd "$work"
 for repo in caddy-directory netstate-mcp threadpaste; do
   git clone --single-branch --branch main --no-tags "https://github.com/TakashiSasaki/$repo.git" "$repo"
 done
-git -C netstate-mcp checkout --detach 735ebef7399717b6f7cb73cfec46735e9acdc55c
-git -C threadpaste checkout --detach e7f559164a8360c6041a4eaf35e1732acc7d14e5
+git -C netstate-mcp checkout --detach 605e10fce8c956dbf4eaea8764ebddcd246073ea
+git -C threadpaste checkout --detach f403f43717fd01988f7a988e9750b55cb1481e45
 git -C caddy-directory rev-parse HEAD
 (cd netstate-mcp && go mod download && go mod verify)
 (cd threadpaste && go mod download && go mod verify)
@@ -92,7 +92,7 @@ PASS integration complete
 
 - 転送先5件は Directory の状態・DNS、Netstate、Threadpaste 管理・Web です。同じ管理ソケットを複数のパスで使っても1件です。自動掲載は2件で、Web 側の `alpha` や板別管理パスは一覧に出ません。
 - Netstate は `-topology` 付きの8ツールです。試験では認証、初期化、ツール一覧、セッション終了を確認します。Threadpaste は板別の8ツールと `board_status` で `alpha` を確認します。投稿の作成や変更は行いません。
-- 全板管理では `allow_loopback: false`、認可情報の `resource`、未認証の拒否とブラウザの `Origin` 付き要求の拒否を確認します。実際の OAuth 発行元との接続は常設時に別途確認します。全板用の10ツールは [Threadpaste の単体試験](https://github.com/TakashiSasaki/threadpaste/tree/e7f559164a8360c6041a4eaf35e1732acc7d14e5/tests) でも検査できます。
+- 全板管理では `allow_loopback: false`、認可情報の `resource`、未認証の拒否とブラウザの `Origin` 付き要求の拒否を確認します。実際の OAuth 発行元との接続は常設時に別途確認します。全板用の10ツールは [Threadpaste の単体試験](https://github.com/TakashiSasaki/threadpaste/tree/f403f43717fd01988f7a988e9750b55cb1481e45/tests) でも検査できます。
 - 一覧は実際の `/proxies/` ハンドラーから取得します。保存した Caddyfile と稼働中の HTTP 設定を先に比較します。掲載判定では試験ポートと5つのソケットを `:443` と `/run` 配下の例に対応付け、別途変換した参照設定との一致も検査します。参照設定は起動しません。
 - DNS 問い合わせ、状態とログの集計、プレビュー、公開証明書の発行、systemd への設置、実ネットワークへの試験送信はこのコマンドの対象外です。画面を操作してみたい場合は [架空データのデモ](ja.md#まずローカルで試す) も利用できます。
 
@@ -108,6 +108,42 @@ python3 -m venv "$lab/venv"
 ```
 
 [試験用の発行元](../examples/oauth_check.py) はメモリ上で毎回新しい鍵を作り、対応する公開鍵を専用の Unix ソケットから渡します。有効な署名付きアクセストークンで `PASS threadpaste /mcp 10 authenticated tools` と表示され、`list_boards` が `alpha` だけを返すことを確認します。本人と異なる `sub`、権限不足の `scope` は 403、接続先の異なる `aud`、期限切れは 401 です。外部発行元でのログイン、認可画面や更新トークンの検査は含みません。
+
+### stdio とトンネルの試験
+
+[Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) の `tunnel-client` があれば、ローカルで stdio の起動とツール呼び出しまで試せます。確認した CLI は 0.0.18 です。`dev proxy` の Go バックエンドと `--mcp-command` を使います。クラウド側のトンネル ID、API キー、既存のプロファイルは使いません。
+
+```sh
+tunnel-client --version
+tunnel-client dev proxy --help
+python3 -IB examples/integration.py --check-tunnel
+```
+
+上の [全板管理テスト](#任意の全板管理テスト) の検証用環境で両方のオプションを指定すると、すべてのツール定義を比較できます。
+
+```sh
+"$lab/venv/bin/python" -IB examples/integration.py --check-oauth --check-tunnel
+```
+
+```text
+PASS local tunnel stdio netstate-mcp 8 tools matching HTTPS
+PASS local tunnel stdio threadpaste-alpha 8 tools matching HTTPS
+PASS local tunnel stdio threadpaste-admin 10 tools matching HTTPS
+```
+
+[試験プログラム](../examples/tunnel_check.py) はサービスごとにローカルプロキシを起動します。ループバックの一時 URL で `initialize` から開始し、プロキシが標準入出力で子プロセスに中継します。親のホームディレクトリと環境変数は試験用に切り替えます。プロキシは各試験の終了時に停止します。中継 URL や実際のネットワーク観測は表示しません。
+
+| 子プロセス | 起動引数 | 確認内容 |
+| --- | --- | --- |
+| Netstate | `-stdio-profile restricted -topology` | `net_overview` はマスク済み。同じ `snapshot_id` で `net_inspect` により経路を参照できる |
+| Threadpaste 板別 | `-mcp-stdio -boards <板別の設定>` | 指定外の板 ID は拒否され、引数なしの `board_status` は `alpha` を返す |
+| Threadpaste 全板 | `-mcp-stdio -boards <全板の設定>` | `list_boards` は `alpha` のみ。対象外の ID は拒否され、`board_status` に `alpha` を指定できる |
+
+HTTPS と stdio の `tools/list` を同じ権限同士で照合します。HTTP 認証用の `_meta.securitySchemes` を除き、ツール名、説明、入出力スキーマ、注釈が一致する必要があります。`--check-oauth` を省略したときは、全板用だけ HTTPS との比較を省略し、stdio で 10 件の一覧と実際の操作を確認します。
+
+**実際の接続先を設定する場合**は [Netstate の権限](https://github.com/TakashiSasaki/netstate-mcp/blob/605e10fce8c956dbf4eaea8764ebddcd246073ea/docs/install.md#トンネルから-stdio-を使う) と [Threadpaste の専用設定](https://github.com/TakashiSasaki/threadpaste/blob/f403f43717fd01988f7a988e9750b55cb1481e45/deploy/README.md#stdio-と-secure-mcp-tunnel) を確認してください。stdio ではトンネルを使える全員が子プロセスの権限を共有します。掲示板では設定変更や管理人投稿も可能です。`require_existing: true` で既存の板だけを開き、管理人の接続に限定してください。
+
+本試験には、クラウド側の接続、利用者の認可、実クライアントのツール一覧の更新は含まれません。実際の利用時は、対象トンネルごとに中継元を一つにして、新しいセッションから上表の照会を繰り返します。stdio だけで運用するときは Caddy の公開経路は不要で、Directory の自動掲載には別途 HTTPS の案内ページと掲載条件が必要です。
 
 ### 掲載判定の8ケース
 
@@ -147,8 +183,8 @@ python3 -m venv "$lab/venv"
 ### 先に起動するもの
 
 1. **OS 管理者**が4ホストの DNS と 80・443 番の到達性、証明書の保存先、Caddy の起動ユーザー、ローカル管理 API `127.0.0.1:2019`、`/var/log/caddy` の所有者を確認します。管理 API は外部へ公開しません。ログイン前から起動するには `sudo loginctl enable-linger bbs` を使い、`loginctl show-user bbs -p Linger` を確認します。
-2. **ビルド担当者と OS 管理者**が [Netstate の HTTP 専用配布手順](https://github.com/TakashiSasaki/netstate-mcp/blob/735ebef7399717b6f7cb73cfec46735e9acdc55c/docs/https.md#収集サービスを使わず-http-だけ配布する) で `--stage-http` を使って配置します。**bbs** で同じ文書の「導入例」に進み、実際のホスト名、トークンとユーザーユニットを用意して起動します。Caddy の設定と再読み込みは後でまとめて行います。
-3. **bbs と OS 管理者**が [Threadpaste の分離設置手順](https://github.com/TakashiSasaki/threadpaste/blob/e7f559164a8360c6041a4eaf35e1732acc7d14e5/deploy/README.md#web-と管理-mcp-を分離して設置する) に従い、Web 用と管理用の2ファイルを用意します。Web 側の `web_hosts` は掲示板の名前1件とし、文字だけで始める場合は `svg_icon` と `pwa_hosts` を省きます。管理側の `admin_host`、OAuth の `issuer`、`subject`、検証鍵の取得方法を設定し、`allow_loopback` は `false` にします。板別接続も使う場合は起動前に `alpha` の `admin` を `true` にして `alpha.token` を作成します。Web と管理を起動後、[案内用の4ファイル](https://github.com/TakashiSasaki/threadpaste/blob/e7f559164a8360c6041a4eaf35e1732acc7d14e5/deploy/README.md#管理-mcp-の案内ページ) と Caddy 断片を配置します。
+2. **ビルド担当者と OS 管理者**が [Netstate の HTTP 専用配布手順](https://github.com/TakashiSasaki/netstate-mcp/blob/605e10fce8c956dbf4eaea8764ebddcd246073ea/docs/https.md#収集サービスを使わず-http-だけ配布する) で `--stage-http` を使って配置します。**bbs** で同じ文書の「導入例」に進み、実際のホスト名、トークンとユーザーユニットを用意して起動します。Caddy の設定と再読み込みは後でまとめて行います。
+3. **bbs と OS 管理者**が [Threadpaste の分離設置手順](https://github.com/TakashiSasaki/threadpaste/blob/f403f43717fd01988f7a988e9750b55cb1481e45/deploy/README.md#web-と管理-mcp-を分離して設置する) に従い、Web 用と管理用の2ファイルを用意します。Web 側の `web_hosts` は掲示板の名前1件とし、文字だけで始める場合は `svg_icon` と `pwa_hosts` を省きます。管理側の `admin_host`、OAuth の `issuer`、`subject`、検証鍵の取得方法を設定し、`allow_loopback` は `false` にします。板別接続も使う場合は起動前に `alpha` の `admin` を `true` にして `alpha.token` を作成します。Web と管理を起動後、[案内用の4ファイル](https://github.com/TakashiSasaki/threadpaste/blob/f403f43717fd01988f7a988e9750b55cb1481e45/deploy/README.md#管理-mcp-の案内ページ) と Caddy 断片を配置します。
 4. **運用者**が [Directory の初期設定](operations.md#2-keep-the-deployment-inputs-separate) に従い、[画像なしの設定例](../examples/automatic-basic.json) をリポジトリの外へコピーします。`domain`、`caddyfile.binary`、`caddyfile.path` と DNS 照合アドレスを実環境に合わせ、トップレベルに `"system": {"account": "bbs", "group": "bbs", "log_dir": "/var/log/caddy"}` を追加します。`sites` には `directory` だけを残します。`--prepare` と [配布物の検証](operations.md#3-build-and-inspect-a-release) を行い、**OS 管理者**がユニットを設置してソケットを有効にします。
 
 ### 3件の設定を1つの Caddy に取り込む
@@ -230,8 +266,8 @@ curl -fsS -o /dev/null "https://directory.$domain/proxies/"
 
 `bbs` で Netstate のソースから `python3 -IB scripts/verify_web.py --installed --without-collector --without-public-lookups` を実行します。MCP クライアントでは Streamable HTTP を選び、秘密情報の管理機能から認証情報を渡します。
 
-- **Netstate** には「`net_overview` で取得できた項目と権限不足の項目を分けて。通信試験はしないで」と頼みます。`observed.display` が `masked` で、取得できなかった項目が `coverage` に示されます。SSH、VPN ルーター上の調査、能動試験は [ローカルの stdio 設定](https://github.com/TakashiSasaki/netstate-mcp/blob/735ebef7399717b6f7cb73cfec46735e9acdc55c/docs/install.md) で別途有効にします。
-- **Threadpaste** の [全板用接続](https://github.com/TakashiSasaki/threadpaste/blob/e7f559164a8360c6041a4eaf35e1732acc7d14e5/MCP.md) では「`list_boards` で板 ID だけを確認して。投稿も設定変更もしないで」と頼みます。板専用の接続では `board_status` で `alpha` を確認します。異なる認証方式のトークンを使い回さないでください。
+- **Netstate** には「`net_overview` で取得できた項目と権限不足の項目を分けて。通信試験はしないで」と頼みます。`observed.display` が `masked` で、取得できなかった項目が `coverage` に示されます。SSH、VPN ルーター上の調査、能動試験は [ローカルの stdio 設定](https://github.com/TakashiSasaki/netstate-mcp/blob/605e10fce8c956dbf4eaea8764ebddcd246073ea/docs/install.md) で別途有効にします。
+- **Threadpaste** の [全板用接続](https://github.com/TakashiSasaki/threadpaste/blob/f403f43717fd01988f7a988e9750b55cb1481e45/MCP.md) では「`list_boards` で板 ID だけを確認して。投稿も設定変更もしないで」と頼みます。板専用の接続では `board_status` で `alpha` を確認します。異なる認証方式のトークンを使い回さないでください。
 
 ### 更新と復旧
 
