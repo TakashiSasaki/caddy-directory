@@ -1,0 +1,5 @@
+{
+  "health": "unix//run/caddy-status.sock",
+  "dns": "unix//run/caddy-dns.sock",
+  "screens": "unix//run/caddy-previews.sock"
+}

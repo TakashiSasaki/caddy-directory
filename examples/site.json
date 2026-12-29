@@ -1,0 +1,53 @@
+{
+  "domain": "example.test",
+  "directory": "directory",
+  "header_link": {"label": "Example home", "url": "https://www.example.test/"},
+  "history_path": "/history/",
+  "jails": ["demo-auth", "demo-http", "demo-login", "demo-ssh"],
+  "system": {
+    "account": "caddy",
+    "group": "caddy",
+    "log_dir": "/var/log/caddy",
+    "preview_dir": "/opt/directory-browser"
+  },
+  "sites": {
+    "directory": {
+      "services": [
+        {"id": "health", "kind": "API", "name": "Dashboard status", "path": "/status.json"},
+        {"id": "dns", "kind": "API", "name": "DNS summary", "path": "/dns.json"},
+        {"id": "screens", "kind": "API", "name": "Preview index", "path": "/previews.json"}
+      ],
+      "preview": {
+        "title": "Caddy",
+        "assets": ["/overview.css", "/directory.css", "/install.js", "/overview.js", "/status.json", "/dns.json"],
+        "revision": 1,
+        "online_events": true,
+        "javascript": true
+      }
+    },
+    "atlas": {
+      "services": [
+        {"id": "atlas.docs", "kind": "MCP", "name": "Atlas", "path": "/mcp"}
+      ],
+      "preview": {"title": "Atlas", "assets": ["/landing.css"]}
+    },
+    "notes": {
+      "services": [
+        {"id": "notes.web", "kind": "Web", "name": "Sample notes", "path": "/"},
+        {"id": "notes.api", "kind": "API", "name": "Notes API", "path": "/api/*"}
+      ],
+      "preview": {"title": "Notes", "assets": ["/landing.css"]}
+    },
+    "restricted": {
+      "services": [
+        {"id": "desk.web", "kind": "Web", "name": "Staff desk", "path": "/"}
+      ],
+      "restricted": true
+    }
+  },
+  "probe": {
+    "id": "probe",
+    "paths": {"atlas": "/_ready", "notes": "/_ready"}
+  },
+  "named_routes": {"shared_page": "desk.web"}
+}

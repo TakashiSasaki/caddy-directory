@@ -1,0 +1,12 @@
+[Unit]
+Description=Local socket for public DNS status on the Caddy directory
+
+[Socket]
+ListenStream=/run/caddy-dns.sock
+SocketMode=0600
+SocketUser=@ACCOUNT@
+Backlog=64
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Local HTTP socket for Caddy public page previews
+
+[Socket]
+ListenStream=/run/caddy-previews.sock
+SocketUser=@ACCOUNT@
+SocketMode=0600
+RemoveOnStop=yes
+Backlog=32
+
+[Install]
+WantedBy=sockets.target

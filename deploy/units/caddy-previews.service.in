@@ -1,0 +1,46 @@
+[Unit]
+Requires=caddy-catalog.socket
+After=caddy-catalog.socket
+Description=Read-through cache of public landing page thumbnails
+Requires=caddy-previews.socket
+After=caddy-previews.socket
+
+[Service]
+LoadCredential=site.json:/etc/caddy-directory/site.json
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/caddy-directory/current/server
+BindReadOnlyPaths=@PREVIEW_DIR@:/opt/caddy-previews
+BindReadOnlyPaths=/run/caddy-directory/feed.sock:/run/caddy-directory-feed.sock
+ExecStart=/usr/bin/python3 -IBu /opt/caddy-directory/current/server/server.py
+CacheDirectory=caddy-previews
+CacheDirectoryMode=0700
+UMask=0077
+Environment=HOME=/tmp
+Environment=LANG=C.UTF-8
+Environment=PATH=/usr/bin:/bin
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+LimitCORE=0
+MemoryHigh=600M
+MemoryMax=900M
+TasksMax=150
+CPUQuota=140%
+Nice=8
+TimeoutStopSec=10s

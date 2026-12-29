@@ -1,0 +1,128 @@
+  <main id="overview" class="wrap" data-ready="no">
+    <svg xmlns="http://www.w3.org/2000/svg" hidden aria-hidden="true">
+      <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v6l4 2"/></symbol>
+      <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></symbol>
+      <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5z"/><path d="m8.5 11.8 2.5 2.5 4.7-5"/></symbol>
+      <symbol id="forward" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+      <symbol id="nodes" viewBox="0 0 24 24"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="2" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/><path d="M8 12h2q2 0 2-2V7q0-2 2-2h2M9 12h1q2 0 2 2v3q0 2 2 2h2"/></symbol>
+    </svg>
+    <div class="heading">
+      <div class="title-line"><h1>Caddy の稼働状況</h1><span id="verdict" data-state="none" role="status">確認中</span></div>
+      <div id="update-controls">
+        <span id="timestamp"></span>
+        <button type="button" id="refresh-status" hidden><svg aria-hidden="true"><use href="#refresh"/></svg><span>更新</span></button>
+      </div>
+    </div>
+    <noscript>稼働状況の表示には JavaScript が必要です。<a href="/status.json">集計結果を開く</a></noscript>
+    <p id="warning" role="status" hidden></p>
+    <section class="summary" aria-label="主要な指標">
+      <div class="tile">
+        <h2><svg aria-hidden="true"><use href="#clock"/></svg>稼働時間</h2>
+        <div class="number" id="uptime">—</div>
+        <p id="started">起動時刻を確認中</p>
+      </div>
+      <div class="tile">
+        <h2><svg aria-hidden="true"><use href="#chip"/></svg>メモリ使用量</h2>
+        <div class="number" id="memory">—</div>
+        <p>Caddy プロセスの常駐メモリ</p>
+      </div>
+      <div class="tile">
+        <h2><svg aria-hidden="true"><use href="#shield"/></svg>TLS 証明書</h2>
+        <div class="number" id="cert-value">—</div>
+        <p id="cert-note">有効期限を確認中</p>
+      </div>
+      <a class="tile" href="/proxies/" id="dns-card">
+        <h2><svg aria-hidden="true"><use href="#globe"/></svg>公開 DNS<svg class="jump" aria-hidden="true"><use href="#forward"/></svg></h2>
+        <div class="number" id="dns-value">—</div>
+        <p id="dns-caption">名前解決を確認中</p>
+      </a>
+    </section>
+
+    <section aria-labelledby="traffic-heading" class="traffic">
+      <div class="section-top">
+        <div class="traffic-title">
+          <h2 id="traffic-heading">アクセス状況</h2>
+          $history_link
+        </div>
+        <div role="group" aria-label="集計期間" class="periods">
+          <button type="button" data-range="hour" aria-pressed="true">1時間</button>
+          <button type="button" data-range="day" aria-pressed="false">24時間</button>
+        </div>
+      </div>
+      <div class="panels">
+        <div class="panel requests">
+          <div class="measures">
+            <div>リクエスト数<strong id="total">—</strong></div>
+            <div>応答時間 <abbr title="応答の95%がこの時間以内">p95</abbr><strong id="latency">—</strong></div>
+            <div>送信データ量<strong id="bytes">—</strong></div>
+          </div>
+          <div id="traffic-plot" hidden>
+            <div class="graph">
+              <div id="scale" aria-hidden="true"></div>
+              <div id="bars" role="group" aria-label="時間帯別のリクエスト数"></div>
+            </div>
+            <div id="ticks" aria-hidden="true"></div>
+            <div class="readout" id="readout" aria-live="polite"></div>
+          </div>
+          <div id="plot-fallback">ログを集計中</div>
+        </div>
+        <div class="panel breakdown">
+          <h3>HTTP 応答の内訳</h3>
+          <div class="ring">
+            <svg aria-hidden="true" viewBox="0 0 120 120">
+              <circle class="track" cx="60" cy="60" r="51"/>
+              <g id="slices" transform="rotate(-90 60 60)"></g>
+            </svg>
+            <div><span>5xx 率</span><strong id="error-rate">—</strong></div>
+          </div>
+          <table aria-label="HTTP ステータス別の応答数と割合">
+            <tbody id="codes">
+              <tr class="s2"><th scope="row">2xx <span>成功</span></th><td>—</td><td>—</td></tr>
+              <tr class="s3"><th scope="row">3xx <span>転送など</span></th><td>—</td><td>—</td></tr>
+              <tr class="s4"><th scope="row">4xx <span>クライアント</span></th><td>—</td><td>—</td></tr>
+              <tr class="s5"><th scope="row">5xx <span>サーバー</span></th><td>—</td><td>—</td></tr>
+              <tr class="s0" hidden><th scope="row">その他</th><td>—</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p id="coverage"></p>
+    </section>
+
+    <div class="panels secondary">
+      <section class="panel checks" aria-labelledby="checks-heading">
+        <h2 id="checks-heading">配信とプロセス</h2>
+        <dl>
+          <div><dt>HTTPS 応答</dt><dd id="https">—</dd></div>
+          <div><dt>HTTP → HTTPS</dt><dd id="redirect">—</dd></div>
+          <div><dt>TLS 最短有効期限</dt><dd id="earliest">—</dd></div>
+          <div><dt>公開 IP との一致</dt><dd id="dns-match">—</dd></div>
+          <div><dt>ファイル記述子</dt><dd id="fds">—</dd></div>
+          <div><dt>ゴルーチン数</dt><dd id="routines">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel proxies-link" aria-labelledby="proxy-title">
+        <h2 id="proxy-title"><svg aria-hidden="true"><use href="#nodes"/></svg>リバースプロキシ</h2>
+        <div class="totals"><b id="host-total">—</b> ホスト <b id="target-total">—</b> 転送先</div>
+        <div class="kinds"><span id="kind-MCP">MCP —</span><span id="kind-Web">Web —</span><span id="kind-API">API —</span></div>
+        <p id="automatic"></p>
+        <p id="catalog-status">稼働設定と一覧を照合中</p>
+        <a class="open-proxies" href="/proxies/">転送先一覧を開く <svg aria-hidden="true"><use href="#forward"/></svg></a>
+      </section>
+    </div>
+    <footer class="notes">
+      <details>
+        <summary>確認方法と判定基準</summary>
+        <p>HTTPS と転送はこのサイトのトップ、TLS は全掲載ホストについて、このサーバー内からホスト名を指定して確認します。外部からの到達性や個々のアプリケーションの稼働は別途確認が必要です。</p>
+        <p>公開 DNS は Google と Cloudflare で照会し、登録済みの公開 IP と比較します。転送先の照合には、一覧に掲載していない監視用の共通接続先も含めます。</p>
+        <p>証明書の期限が14日以内、直近5分に5xxが発生、ファイル記述子の使用率が80%以上、または DNS・転送先に差異がある場合は「要確認」です。計測不能や欠測があればその旨を表示します。</p>
+        <p>公開トップページと転送ルールを確認できた新しい MCP サーバーを、一覧の閲覧時や稼働状況の更新時に自動で掲載します。接続先の変更や掲載対象外の転送先がある場合は差異を表示します。</p>
+        <p>集計グラフの対象は、当サイトを除く集計対象のアクセスログです。エラー履歴には当サイトも含みます。時刻は UTC、集計は直近の完了した分までです。応答時間 p95 は95%の応答が収まる時間で、長時間の接続も含みます。送信量は応答本文の合計です。</p>
+        <p id="source-times"></p>
+        <p><a href="/status.json">稼働状況 JSON</a>　<a href="/dns.json">DNS 情報 JSON</a></p>
+      </details>
+      <span>表示中は1分ごとに更新</span>
+    </footer>
+  </main>
+</body>
+</html>

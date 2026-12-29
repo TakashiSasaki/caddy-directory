@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#103139">
+  <title>$title</title>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Caddy ステータス">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/png" href="/icons/favicon-32.png" sizes="32x32">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/directory.css">
+  <script src="/install.js" defer></script>
+  $assets
+</head>
+<body class="$page">
+  <svg xmlns="http://www.w3.org/2000/svg" hidden aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-3L3.5 10m0-5v5h5M4 14a8 8 0 0 0 14 3l2.5-3m0 5v-5h-5"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="close-icon" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="zoom" viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></symbol>
+    <symbol id="private" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+    <symbol id="protocol" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6M17 6l6 6-6 6M14 4l-4 16"/></symbol>
+    <symbol id="prev-icon" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="next-icon" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  </svg>
+  <header><div class="wrap bar">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="36" height="36">Caddy <span>$directory_host</span></a>
+    <nav aria-label="Caddy">
+      <a href="/"$overview_active><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>概要</a>
+      <a href="/proxies/"$proxies_active><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h4c5 0 2-7 7-7h6m-3-3 3 3-3 3M7 12c5 0 2 7 7 7h6m-3-3 3 3-3 3"/></svg>リバースプロキシ</a>
+      $jail_link
+    </nav>
+    <div class="top-actions">
+    $header_link
+    <button id="install" type="button" hidden aria-label="アプリをインストール" title="アプリをインストール"><svg aria-hidden="true"><use href="#download"/></svg><span>インストール</span></button>
+    </div>
+  </div></header>
+  <dialog id="install-help" aria-labelledby="install-title">
+    <img src="/favicon.svg" alt="" width="52" height="52">
+    <h2 id="install-title">Caddy ステータスを追加</h2>
+    <p>${service_title}の稼働状況、リバースプロキシ一覧をアプリで開けます。オフラインでも保存済みの一覧を検索し、URLをコピーできます。最新の稼働状況、DNS、画像の取得には通信が必要です。</p>
+    <dl>
+      <dt>iPhone・iPad</dt>
+      <dd>Safari で「共有」から「ホーム画面に追加」を選びます。「Webアプリとして開く」があればオンにします。</dd>
+      <dt>Android</dt>
+      <dd>Chrome のメニューから「ホーム画面に追加」または「アプリをインストール」を選びます。</dd>
+      <dt>パソコン</dt>
+      <dd>Chrome や Edge のアドレスバーにあるインストールアイコン、またはブラウザのメニューを使います。Mac の Safari では「ファイル」から「Dockに追加」を選びます。</dd>
+    </dl>
+    <form method="dialog"><button>閉じる</button></form>
+  </dialog>

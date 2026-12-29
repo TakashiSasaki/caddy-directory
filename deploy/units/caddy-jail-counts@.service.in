@@ -1,0 +1,45 @@
+[Unit]
+Description=Read the current Fail2ban counts for one local connection
+After=fail2ban.service
+CollectMode=inactive-or-failed
+
+[Service]
+LoadCredential=site.json:/etc/caddy-directory/site.json
+Type=exec
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -IB /opt/caddy-directory/current/status/jail_counts.py
+StandardInput=null
+StandardOutput=socket
+StandardError=null
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=@HIDE_DIRS@-/run/dbus -/run/user -/run/systemd/private
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+SocketBindDeny=any
+IPAddressDeny=any
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+LimitCORE=0
+MemoryMax=96M
+TasksMax=6
+RuntimeMaxSec=5s
+TimeoutStopSec=1s

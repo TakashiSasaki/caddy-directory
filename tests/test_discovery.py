@@ -1,0 +1,350 @@
+"""Synthetic route and lifecycle tests. No DNS, MCP, root access or external traffic."""
+
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import UTC, datetime
+from email.message import Message
+from pathlib import Path
+import json
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+BASE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(BASE / d) for d in ("", "server", "dns", "status")]
+import build
+import capture
+import discovery
+import dns_status
+import feed
+import server
+import status
+
+HOST = "demo" + feed.DOMAIN
+PAGE = b"""<html><head><title>Demo MCP</title><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="https://outside.invalid/x.css"></head>
+<body><h1>Demo</h1><code>/mcp</code></body></html>"""
+TARGET = "unix//run/demo/sensitive.sock"
+CHECK = {"styles": ["/style.css"], "digest": feed.Landing(PAGE).digest}
+WEBP = b"RIFF" + bytes(4) + b"WEBP" + bytes(800)
+PINS = {target: "old-" + target for rows in build.SITES.values() for target, *_ in rows}
+PINS["probe"] = "old-probe"
+SCOPE = {"hosts": [n + feed.DOMAIN for n in build.SITES], "upstreams": list(PINS.values()),
+         "logs": [n + ".log" for n in build.SITES if n != "directory"]}
+
+
+def proxy(target):
+    return {"handler": "reverse_proxy", "upstreams": [{"dial": target}]}
+
+
+def candidate():
+    return {"terminal": True, "match": [{"host": [HOST]}], "handle": [
+        {"handler": "subroute", "routes": [
+            {"handle": [{"handler": "headers"}]},
+            {"match": [{"expression": {"name": "mcp", "expr": '{http.request.uri} == "/mcp"'}}],
+             "handle": [{"handler": "subroute", "routes": [{"handle": [proxy(TARGET)]}]}]},
+            {"match": [{"method": ["GET", "HEAD"], "path": ["/", "/style.css", "/app.js"]}],
+             "handle": [{"handler": "subroute", "routes": [
+                {"handle": [{"handler": "vars", "root": "/private/root"}]},
+                {"handle": [{"handler": "file_server"}]}]}]},
+            {"handle": [{"handler": "error", "status_code": 404}]}
+        ]}
+    ]}
+
+
+def fixture():
+    routes = []
+    for name, entries in build.SITES.items():
+        paths = [(i, p) for i, _, _, p in entries]
+        if name in build.PROBE_PATHS:
+            paths.append(("probe", build.PROBE_PATHS[name]))
+        subroutes = [{"match": [{"path": [p]}], "handle": [proxy(PINS[i])]} for i, p in paths]
+        routes.append({"terminal": True, "match": [{"host": [name + feed.DOMAIN]}],
+                       "handle": [{"handler": "subroute", "routes": subroutes}]})
+    routes.append(candidate())
+    return {"apps": {"http": {"servers": {"srv": {
+        "listen": [":443"], "routes": routes, "logs": {"logger_names": {HOST: ["demo"]}}
+    }}}}, "logging": {"logs": {"demo": {"writer": {
+        "output": "file", "filename": "/var/log/caddy/demo-access.log"}}}}}
+
+
+class Discovery(unittest.TestCase):
+    def setUp(self):
+        self.now = 1800000000
+        self.config = fixture()
+        self.routes = self.config["apps"]["http"]["servers"]["srv"]["routes"]
+        self.route = self.routes[-1]
+        self.branches = self.route["handle"][0]["routes"]
+        self.reader = Mock(return_value=self.config)
+        self.fetch = Mock(return_value=PAGE)
+        self.source = discovery.Catalog(SCOPE, PINS, self.reader, self.fetch, lambda: self.now)
+
+    def refresh(self):
+        self.now += discovery.WINDOW
+        return self.source.read()
+
+    def test_public_projection_and_checks(self):
+        d = self.source.read()
+        self.assertTrue(d.verified)
+        self.assertIn(HOST, d.hosts)
+        self.assertIn(TARGET, d.targets)
+        self.assertIn("demo-access.log", d.logs)
+        self.assertEqual(d.counts()["automatic"], 1)
+        self.assertEqual(d.pages, {"demo": CHECK})
+        public = d.html() + json.dumps(d.counts()).encode() + json.dumps(d.pages).encode()
+        self.assertIn(('href="https://' + HOST + '/"').encode(), public)
+        for secret in (TARGET, "unix//", "/private", "_ready", "/home/", "demo-access.log",
+                       "outside.invalid", "old-", "127.0.0.1"):
+            self.assertNotIn(secret.encode(), public)
+        self.fetch.assert_called_once_with("demo")
+        self.config["logging"]["logs"]["demo"]["writer"]["filename"] = "/tmp/demo-access.log"
+        self.assertNotIn("demo-access.log", self.refresh().logs)
+
+    def test_lifecycle_and_single_flight(self):
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            views = list(workers.map(lambda _: self.source.read(), range(24)))
+        self.assertTrue(all(x is views[0] for x in views))
+        self.reader.assert_called_once()
+        self.refresh()
+        self.fetch.assert_called_once()
+        self.routes.pop()
+        self.assertEqual(self.refresh().pages, {})
+        self.routes.append(self.route)
+        self.assertEqual(self.refresh().pages, {"demo": CHECK})
+        self.assertEqual(self.fetch.call_count, 2)
+        self.branches[2]["match"][0]["remote_ip"] = {"ranges": ["127.0.0.1"]}
+        self.assertEqual(self.refresh().pages, {})
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_unreviewed_route_is_never_fetched(self):
+        def public(host):
+            return host["handle"][0]["routes"][2]
+        def proxy_route(host):
+            return host["handle"][0]["routes"][1]
+        for mutate in (
+            lambda r: r.update(terminal=False),
+            lambda r: r["match"][0].update(host=["*.example.test"]),
+            lambda r: r["match"][0].update(host=["demo.example.org"]),
+            lambda r: r["match"][0].update(host=["demo.sub.example.test"]),
+            lambda r: r["match"][0].update(host=["-bad.example.test"]),
+            lambda r: r["match"][0].update(host=[HOST, HOST]),
+            lambda r: r["match"][0].update(header={"X-Private": ["yes"]}),
+            lambda r: public(r)["match"][0].update(remote_ip={}),
+            lambda r: public(r)["match"][0].update(method=["HEAD"]),
+            lambda r: public(r).update(handle=[{"handler": "authentication"}, {"handler": "file_server"}]),
+            lambda r: public(r).update(handle=[proxy(TARGET)]),
+            lambda r: proxy_route(r).update(handle=[proxy("other.example.org:123")]),
+            lambda r: proxy_route(r).update(handle=[dict(proxy(TARGET), dynamic_upstreams={".": "x"})]),
+            lambda r: proxy_route(r).update(match=[{"expression": 'path("/internal/mcp")'}]),
+            lambda r: proxy_route(r).update(match=[{"path": ["/_ready", "/private"]}]),
+            lambda r: proxy_route(r).update(match=[{"path": ["/mcp"], "method": ["GET"]}]),
+            lambda r: public(r)["handle"][0]["routes"][-1]["handle"][0].update(pass_thru=True),
+            lambda r: r["handle"][0]["routes"].insert(0, {"match": [{"path": ["/mcp"]}],
+                                                        "handle": [{"handler": "error"}]}),
+            lambda r: r["handle"][0]["routes"].insert(0, {"match": [{"not": []}], "handle": [{"handler":"error"}]}),
+        ):
+            with self.subTest(mutate=mutate):
+                self.routes[-1] = deepcopy(self.route)
+                mutate(self.routes[-1])
+                self.assertFalse(self.refresh().pages)
+        self.fetch.assert_not_called()
+
+    def test_domain_isolation_and_ambiguous_listener(self):
+        other = deepcopy(self.route)
+        other["match"] = [{"host": ["unrelated.example.org"]}]
+        self.routes.insert(0, other)
+        self.assertTrue(self.source.read().pages)
+        servers = self.config["apps"]["http"]["servers"]
+        servers["other"] = {"listen": ["127.0.0.1:443"]}
+        self.assertFalse(self.refresh().pages)
+        del servers["other"]
+        servers["srv"]["tls_connection_policies"] = [{"client_authentication": {}}]
+        self.assertFalse(self.refresh().pages)
+        self.fetch.assert_called_once()
+
+    def test_own_url_as_documentation(self):
+        for origin, valid in ((HOST, True), ("another.example.org", False)):
+            self.fetch.return_value = PAGE.replace(b"/mcp", ("https://" + origin + "/mcp").encode())
+            self.now += discovery.PAGE_AGE
+            self.assertEqual(bool(self.refresh().pages), valid)
+
+    def test_page_not_public(self):
+        for raw in (
+            b"<html>unauthorized</html>",
+            PAGE.replace(b"/mcp", b"/secret/mcp"),
+            PAGE.replace(b"<h1>", b"<meta name='robots' content='noindex'><h1>"),
+            PAGE.replace(b"<h1>", b"<meta hidden name='robots' content='noindex'><h1>"),
+            PAGE.replace(b"<h1>", b"<meta name='caddy-directory' content='private'><h1>"),
+            PAGE.replace(b"<h1>", b"<form><input type='password'></form><h1>"),
+            PAGE.replace(b"Demo</h1>", b"Sign in</h1>"),
+            PAGE.replace(b"Demo</h1>", b"</h1>"),
+            PAGE.replace(b"Demo</h1>", b"Authentication required</h1>"),
+            PAGE.replace(b"<code>", b"<code hidden>"),
+            PAGE.replace(b"<code>", b"<code aria-hidden='true'>"),
+            PAGE.replace(b"<code>", b"<code style='display: none'>"),
+            PAGE.replace(b"/mcp", b"<template><script></script>/mcp</template>"),
+            PAGE.replace(b"/mcp", b"").replace(b"</title>", b" /mcp</title>"),
+            PAGE.replace(b"Demo MCP", b"Unrelated"),
+        ):
+            self.fetch.return_value = raw
+            self.assertFalse(self.refresh().pages)
+        self.fetch.side_effect = TimeoutError()
+        self.assertFalse(self.refresh().pages)
+
+    def test_anonymous_request_and_denied_headers(self):
+        with patch.object(feed, "LocalHTTPS") as client:
+            conn = client.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = PAGE
+            headers = Message()
+            headers["Content-Type"] = "text/html"
+            response.headers = headers
+            self.assertEqual(feed.fetch_root("demo"), PAGE)
+            conn.request.assert_called_once_with("GET", "/", headers={"Accept-Encoding": "identity"})
+            client.assert_called_once_with(HOST, timeout=1.25)
+            for key, value in (("Set-Cookie","session=x"), ("WWW-Authenticate","Basic"),
+                               ("Refresh","5"), ("Location","https://outside.invalid"),
+                               ("X-Robots-Tag","noindex"), ("Cache-Control","private"),
+                               ("X-Caddy-Directory","off")):
+                headers[key] = value
+                with self.assertRaises(ValueError):
+                    feed.fetch_root("demo")
+                del headers[key]
+            response.status = 302
+            with self.assertRaises(ValueError):
+                feed.fetch_root("demo")
+            self.assertEqual(response.read.call_count, 1)
+
+    def test_read_error_suppresses_dynamic_content(self):
+        self.assertTrue(self.source.read().pages)
+        self.reader.side_effect = TimeoutError("sensitive")
+        d = self.refresh()
+        self.assertFalse(d.pages or d.available or d.verified)
+        self.assertNotIn(HOST.encode(), d.html())
+        self.assertNotIn(b"sensitive", d.html())
+        self.reader.side_effect = None
+        self.assertTrue(self.refresh().verified)
+
+    def test_page_expiry_and_changed_root(self):
+        self.assertTrue(self.source.read().verified)
+        self.fetch.return_value = b"login"
+        self.now += discovery.PAGE_AGE
+        self.assertFalse(self.source.read().pages)
+        self.fetch.return_value = PAGE
+        self.assertTrue(self.refresh().pages)
+        self.fetch.side_effect = OSError()
+        self.branches[2]["handle"][0]["routes"][0]["handle"][0]["root"] = "/replaced"
+        self.assertFalse(self.refresh().pages)
+
+    def test_name_and_path_not_taken_from_page_text(self):
+        self.fetch.return_value = PAGE.replace(b"Demo MCP", b"Untrusted &lt;img&gt; MCP")
+        d = self.source.read()
+        self.assertTrue(d.verified)
+        self.assertNotIn(b"Untrusted", d.html())
+
+    def test_pinned_target_drift_is_visible(self):
+        self.routes[0]["handle"][0]["routes"][0]["handle"][0] = proxy("unknown")
+        d = self.source.read()
+        self.assertFalse(d.verified)
+        self.assertTrue(d.available)
+        self.assertNotIn(b"unknown", d.html())
+
+    def test_combined_matcher_deduplicates_one_proxy(self):
+        self.branches[1]["match"][0]["expression"]["expr"] += (
+            ' || ({http.request.uri} == "/status.json" && {http.request.method} in ["GET", "HEAD"])')
+        self.assertEqual(len(self.source.read().additions["demo"]), 1)
+
+    def test_explicit_api_and_css_scope(self):
+        self.branches[1]["match"] = [{"path": ["/api/status"]}]
+        self.fetch.return_value = PAGE.replace(b"/mcp", b"/api/status").replace(
+            b"<head>", b"<head><meta name='caddy-directory' content='public'>"
+            b"<link rel='stylesheet' href='/unlisted.css'>")
+        d = self.source.read()
+        self.assertTrue(d.verified)
+        self.assertEqual(d.pages["demo"]["styles"], ["/style.css"])
+        self.assertEqual(d.additions["demo"][0][1], "API")
+
+    def test_feed_only_returns_the_projection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "feed.sock"
+            with status.Server(str(path), status.Feed) as writer:
+                writer.catalog = self.source
+                t = threading.Thread(target=writer.handle_request)
+                t.start()
+                self.assertEqual(feed.read(path), {"demo": CHECK})
+                t.join(timeout=2)
+                self.assertFalse(t.is_alive())
+            self.assertEqual(feed.read(path), {})
+            with self.assertRaises(ValueError):
+                feed.read(path, strict=True)
+
+    def test_feed_rejects_untrusted_inputs(self):
+        for bad in ({"../bad": CHECK}, {"demo": {"url": "x"}}, {"demo": dict(CHECK, digest="x")},
+                    {"demo": dict(CHECK, styles=["https://external.example.org/file.css"])},
+                    {"demo": dict(CHECK, styles=["../secret.css"])},
+                    {"demo": dict(CHECK, styles=["/mcp"])}, {"demo": dict(CHECK, styles=["/test.css?x"])}):
+            with self.assertRaises(ValueError):
+                feed.validate(bad)
+
+    def test_dns_rechecks_new_and_removed_hosts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            responses = []
+            def lookup(hosts, expected):
+                responses.append(set(hosts))
+                return {h: {"status": "match"} for h in hosts}
+            state = dns_status.Snapshot(dict(SCOPE, expected=["1.1.1.1"], reference_time=self.now),
+                                       Path(tmp) / "cache", lookup, lambda: self.now,
+                                       lambda: self.source.read().pages)
+            self.assertIn(HOST, state.read()["hosts"])
+            state.read()
+            self.assertEqual(len(responses), 1)
+            self.routes.pop()
+            self.now += discovery.WINDOW
+            self.assertNotIn(HOST, state.read()["hosts"])
+            self.assertEqual(len(responses), 2)
+            self.routes.append(self.route)
+            self.now += discovery.WINDOW
+            self.assertIn(HOST, state.read()["hosts"])
+
+    def test_removed_image_hidden_before_next_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def render(labels, extra):
+                yield "demo", WEBP
+            cache = server.Cache(Path(tmp), render, clock=lambda:self.now,
+                                 additions=lambda:self.source.read().pages)
+            self.assertEqual(cache.refresh(), ["demo"])
+            self.assertIn("demo", json.loads(cache.manifest())["pages"])
+            self.routes.pop()
+            self.now += discovery.WINDOW
+            self.assertNotIn("demo", json.loads(cache.manifest())["pages"])
+            self.assertFalse(cache.allowed("demo", cache.approved()))
+            cache.refresh()
+            self.assertFalse((Path(tmp) / "demo.webp").exists())
+
+    def test_capture_binds_to_screened_doc_and_stylesheet(self):
+        with patch.object(feed, "fetch_root", return_value=PAGE) as get:
+            self.assertEqual(capture.asset("demo", "/", CHECK)[1], PAGE)
+            get.return_value = b"changed"
+            for path in ("/", "/favicon.svg", "/mcp", "/admin", "/app.js"):
+                with self.assertRaises(ValueError):
+                    capture.asset("demo", path, CHECK)
+            self.assertEqual(get.call_count, 2)
+
+    def test_temporary_outage_does_not_purge_or_serve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Mock(return_value={"demo": CHECK})
+            cache = server.Cache(Path(tmp), lambda *_: [("demo", WEBP)],
+                                 clock=lambda:self.now, additions=report)
+            self.assertEqual(cache.refresh(), ["demo"])
+            report.side_effect = ValueError()
+            cache.refresh()
+            self.assertTrue((Path(tmp) / "demo.webp").is_file())
+            self.assertNotIn("demo", json.loads(cache.manifest())["pages"])
+            self.assertFalse(cache.allowed("demo", cache.approved()))
+            report.side_effect = None
+            self.assertEqual(cache.refresh(), [])
+            self.assertIn("demo", json.loads(cache.manifest())["pages"])

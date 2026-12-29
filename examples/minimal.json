@@ -1,0 +1,13 @@
+{
+  "domain": "example.test",
+  "directory": "directory",
+  "sites": {
+    "directory": {
+      "services": [
+        {"id": "health", "kind": "API", "name": "Status", "path": "/status.json"},
+        {"id": "dns", "kind": "API", "name": "DNS", "path": "/dns.json"},
+        {"id": "screens", "kind": "API", "name": "Previews", "path": "/previews.json"}
+      ]
+    }
+  }
+}

@@ -1,0 +1,321 @@
+"""Build a bounded directory from local Caddy, without making a request to MCP.
+
+The manually reviewed catalog remains an independent baseline. Nothing found
+in the config is a public label, path, or image until it passes these checks.
+"""
+
+import hashlib
+import http.client
+import json
+import re
+import threading
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import build
+import feed
+import settings
+
+WINDOW = 30
+PAGE_AGE = 300
+MAX_HOSTS = 64
+CLASSES = {"/mcp": "MCP", "/api/status": "API", "/status.json": "API"}
+SAFE_HANDLERS = {"headers", "encode", "vars", "request_body"}
+MCP_EXPR = re.compile(
+    r'\s*\{http\.request\.uri\}\s*==\s*"/mcp"\s*'
+    r'(?:\|\|\s*\(\{http\.request\.uri\}\s*==\s*"/status\.json"\s*&&\s*'
+    r'\{http\.request\.method\}\s+in\s*\[\s*"GET",\s*"HEAD"\s*\]\s*\)\s*)?'
+)
+# A local target is evidence of a configured route, never a URL to connect to.
+DIAL = re.compile(r"(?:(?:127\.0\.0\.1|\[::1\]|localhost):[1-9][0-9]{0,4}|unix//(?:run|var/run)/[a-zA-Z0-9_./-]+)")
+IGNORED = (ValueError, OSError, TypeError, KeyError, IndexError, AttributeError,
+           OverflowError, RecursionError, http.client.HTTPException)
+
+
+def exact_host(route):
+    matches = route.get("match", [])
+    if len(matches) != 1 or set(matches[0]) != {"host"}:
+        return None
+    names = matches[0]["host"]
+    if len(names) == 1 and isinstance(names[0], str) and names[0].endswith(feed.DOMAIN):
+        label = names[0][:-len(feed.DOMAIN)]
+        if feed.LABEL.fullmatch(label) and not label.startswith("xn--"):
+            return label
+    return None
+
+
+def branches(route, depth=0):
+    """Walk only request handlers. Response interceptors and error routes are not sites."""
+    if depth > 12:
+        raise ValueError("Deep route nesting")
+    for h in route.get("handle", ()):
+        if h.get("handler") != "subroute":
+            yield h
+        else:
+            for branch in h.get("routes", ()):
+                if branch.get("match"):
+                    raise ValueError("Unresolved nested matcher")
+                yield from branches(branch, depth + 1)
+
+
+def public_routes(route):
+    # Accepted shape: exact HTTPS host, one subroute, path/method branches.
+    # In particular, never infer public access from HTTP 200 on loopback.
+    if route.get("terminal") is not True or len(route["handle"]) != 1:
+        return None
+    outer = route["handle"][0]
+    if outer.get("handler") != "subroute":
+        return None
+    static, public, destinations = set(), False, {}
+    shadowed, non_files = set(), set()
+    for branch in outer["routes"]:
+        matches = branch.get("match") or [{}]
+        if len(matches) != 1:
+            return None
+        match = matches[0]
+        if set(match) == {"expression"}:
+            expression = match["expression"]
+            if isinstance(expression, dict):
+                if set(expression) - {"name", "expr"}:
+                    return None
+                expression = expression["expr"]
+            if not MCP_EXPR.fullmatch(expression):
+                return None
+            paths = ["/mcp"]
+        else:
+            if set(match) - {"path", "method"}:
+                return None
+            paths = match.get("path", ["/*"])
+        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+            return None
+        methods = match.get("method", ["GET", "POST"])
+        if not isinstance(methods, list) or not methods:
+            return None
+        handlers = list(branches(branch))
+        types = [h["handler"] for h in handlers]
+        if not types or set(types) <= SAFE_HANDLERS:
+            continue
+        if "file_server" in types:
+            if set(types) - (SAFE_HANDLERS | {"file_server"}) or types[-1] != "file_server":
+                return None
+            if types.count("file_server") != 1 or handlers[-1].get("pass_thru"):
+                return None
+            if "GET" not in methods:
+                continue
+            if "/" in paths or "/*" in paths:
+                if public:
+                    return None
+                public = True
+            static.update(p for p in paths if feed.STYLE.fullmatch(p) or p in {"/*", "/favicon.svg"})
+            for p in CLASSES:
+                if (p in paths or "/*" in paths) and ("POST" if p == "/mcp" else "GET") in methods:
+                    shadowed.add(p)
+            continue
+        if "reverse_proxy" in types:
+            if (set(types) - (SAFE_HANDLERS | {"reverse_proxy"}) or types.count("reverse_proxy") != 1
+                    or "/" in paths or any("*" in p for p in paths)):
+                return None
+            proxy = handlers[types.index("reverse_proxy")]
+            if proxy.get("dynamic_upstreams") or len(proxy.get("upstreams", [])) != 1:
+                return None
+            dial = proxy["upstreams"][0]["dial"]
+            if not DIAL.fullmatch(dial) or ".." in dial:
+                return None
+            if "GET" in methods:
+                non_files.update(paths)
+            for path in paths:
+                if path in CLASSES:
+                    if (path in destinations or path in shadowed or
+                            ("POST" if path == "/mcp" else "GET") not in methods):
+                        return None
+                    destinations[path] = dial
+            continue
+        # A catch-all deny after a successful static branch is common.
+        if (set(types) - {"error", "static_response"} or
+                (not public and ("/" in paths or any("*" in p for p in paths)))):
+            return None
+        for p in CLASSES:
+            if p in paths or any("*" in x for x in paths):
+                shadowed.add(p)
+        non_files.update(paths)
+    if not public or not destinations:
+        return None
+    return static - (non_files - {"/*"}), destinations, non_files - {"/*"}
+
+
+def candidates(config):
+    servers = config["apps"]["http"]["servers"]
+    result = {}
+    https = [s for s in servers.values() if any(
+        name.endswith(":443") for name in s.get("listen", ()))]
+    if len(https) != 1:
+        return result
+    for server in https:
+        if (":443" not in server.get("listen", ()) or
+                any("client_authentication" in p for p in server.get("tls_connection_policies", ()))):
+            return result
+        seen = set()
+        for route in server.get("routes", []):
+            label = exact_host(route)
+            if not label:
+                # Exact, distinct domains cannot overlap a directory entry.
+                matches = route.get("match", [])
+                if (matches and all(isinstance(m.get("host"), list) and m["host"] and
+                    all(re.fullmatch(r"[a-z0-9.-]+", h) and not h.endswith(feed.DOMAIN)
+                        for h in m["host"]) for m in matches)):
+                    continue
+                # A catchall, wildcard or a second host matcher can change which
+                # of the later routes actually handles a request.
+                break
+            if label in seen:
+                result.pop(label, None)
+                continue
+            seen.add(label)
+            if label in build.SITES:
+                continue
+            try:
+                spec = public_routes(route)
+                if spec:
+                    result[label] = (server, spec)
+            except IGNORED:
+                continue
+    return result
+
+
+def recognize(label, spec, raw):
+    static, destinations, non_files = spec
+    page = feed.Landing(raw)
+    mcp = re.search(r"(?i)\bMCP\b", page.title)
+    if not (page.explicit or (mcp and "/mcp" in destinations and page.documents("/mcp", label))):
+        return None
+    # Derive a display name from the approved subdomain, never from untrusted HTML.
+    name = label.upper() if len(label) <= 4 else label.replace("-", " ").title()
+    paths = [p for p in CLASSES if p in destinations and
+             (p == "/mcp" and mcp or page.explicit) and page.documents(p, label)]
+    rows, addresses = [], []
+    for path in paths:
+        target = destinations[path]
+        if target not in addresses:
+            addresses.append(target)
+            rows.append(("", CLASSES[path], name, path))
+    if not rows:
+        return None
+    styles = [p for p in page.styles if p not in non_files and (p in static or "/*" in static)]
+    return rows, addresses, {"styles": styles, "digest": page.digest}
+
+
+def extra_log(config, server, label):
+    # Never turn an arbitrary configured path into a file read.
+    name = label + "-access.log"
+    try:
+        (logger,) = server["logs"]["logger_names"][label + feed.DOMAIN]
+        writer = config["logging"]["logs"][logger]["writer"]
+        if writer["output"] == "file" and writer["filename"] == settings.SYSTEM["log_dir"] + "/" + name:
+            return name
+    except IGNORED:
+        pass
+    return None
+
+
+@dataclass(frozen=True)
+class Directory:
+    checked: int
+    additions: dict
+    pages: dict
+    logs: tuple
+    targets: tuple
+    verified: bool
+    available: bool
+
+    @property
+    def hosts(self):
+        return tuple(sorted(n + feed.DOMAIN for n in build.SITES.keys() | self.additions.keys()))
+
+    def counts(self):
+        counts = Counter({"MCP": 0, "Web": 0, "API": 0})
+        counts.update(row[1] for rows in (build.SITES | self.additions).values() for row in rows)
+        return {"hosts": len(self.hosts), "targets": sum(counts.values()), "kinds": dict(counts),
+                "automatic": len(self.additions), "available": self.available,
+                "checked_at": self.checked, "expected": len(self.targets),
+                "logs": len(self.logs)}
+
+    def html(self):
+        return build.render(datetime.fromtimestamp(self.checked, UTC), self.additions, self.available).encode()
+
+
+class Catalog:
+    """Single-flight, request-driven snapshots. No timer or writable site directory."""
+
+    def __init__(self, scope, pins, config=build.read_config, fetch=feed.fetch_root, clock=time.time):
+        expected = build.TARGET_IDS
+        if (set(pins) != expected or set(pins.values()) != set(scope["upstreams"])
+                or len(pins) != len(scope["upstreams"])
+                or set(scope["hosts"]) != {n + feed.DOMAIN for n in build.SITES}):
+            raise ValueError("Mismatch in the private reviewed baseline")
+        self.scope, self.pins = scope, pins
+        self.config, self.fetch, self.clock = config, fetch, clock
+        self.lock = threading.Lock()
+        self.current = None
+        self.cache = {}
+
+    def read(self):
+        with self.lock:
+            now = int(self.clock())
+            if self.current and 0 <= now - self.current.checked < WINDOW:
+                return self.current
+            try:
+                config = self.config()
+                self.current = self.discover(config, now)
+            except IGNORED:
+                self.cache.clear()
+                self.current = Directory(now, {}, {}, tuple(self.scope["logs"]),
+                                         tuple(self.scope["upstreams"]), False, False)
+            return self.current
+
+    def discover(self, config, now):
+        found = candidates(config)
+        if len(found) + len(build.SITES) > MAX_HOSTS:
+            raise ValueError("Too many sites")
+        labels = sorted(found)
+        def check(label):
+            try:
+                server, spec = found[label]
+                # Invalidate immediately on a route change, including changes to
+                # matchers or root. Neither the route nor the document is retained.
+                route = next(r for r in server["routes"] if exact_host(r) == label)
+                key = hashlib.sha256(json.dumps(route, sort_keys=True).encode()).digest()
+                previous = self.cache.get(label)
+                if previous and previous[0] == key and 0 <= now - previous[1] < PAGE_AGE:
+                    return previous
+                approved = recognize(label, spec, self.fetch(label))
+                if approved:
+                    return key, now, approved
+            except IGNORED:
+                pass
+            return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = dict(zip(labels, pool.map(check, labels)))
+        self.cache = {k: v for k, v in results.items() if v}
+        additions, pages, extra = {}, {}, []
+        logs = list(self.scope["logs"])
+        for label, (_, _, (rows, addresses, public)) in self.cache.items():
+            if set(addresses) & set(self.scope["upstreams"]):
+                continue
+            additions[label] = rows
+            pages[label] = public
+            extra.extend((label + feed.DOMAIN, a) for a in addresses)
+            name = extra_log(config, found[label][0], label)
+            if name and name not in logs:
+                logs.append(name)
+        verified = True
+        try:
+            build.verify(config, self.pins, extra)
+        except IGNORED:
+            verified = False
+        targets = set(self.scope["upstreams"]) | {a for _, a in extra}
+        return Directory(now, additions, feed.validate(pages), tuple(sorted(logs)),
+                         tuple(sorted(targets)), verified, True)

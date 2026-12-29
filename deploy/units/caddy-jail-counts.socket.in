@@ -1,0 +1,14 @@
+[Unit]
+Description=Private output-only Fail2ban count socket for the Caddy status service
+
+[Socket]
+ListenStream=/run/caddy-jail-counts.sock
+SocketUser=@ACCOUNT@
+SocketMode=0600
+Accept=yes
+MaxConnections=3
+Backlog=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,47 @@
+  <main id="fail2ban" class="wrap overview" data-ready="no">
+    <div class="heading">
+      <div class="title-line">
+        <h1>Fail2ban の稼働状況</h1>
+        <span id="verdict" data-state="none" role="status">確認中</span>
+      </div>
+      <div id="update-controls">
+        <span id="timestamp">最新の情報を確認中</span>
+        <button type="button" id="refresh-status" hidden><svg aria-hidden="true"><use href="#refresh"/></svg>更新</button>
+      </div>
+    </div>
+    <noscript>稼働状況の表示には JavaScript が必要です。</noscript>
+    <p id="warning" role="status" hidden></p>
+    <div class="jail-grid">
+      <section class="panel ban-summary" aria-label="遮断状況の概要">
+        <div class="primary-count">
+          <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM8.5 11.8l2.5 2.5 4.7-5"/></svg>遮断中の IP アドレス</h2>
+          <p class="big-value"><strong id="unique">—</strong><span> 件</span></p>
+          <p class="explain">重複を除いた件数です。</p>
+        </div>
+        <dl>
+          <div><dt>稼働中の jail</dt><dd id="active">—</dd></div>
+          <div><dt>遮断のある jail</dt><dd id="occupied">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel jail-detail" aria-labelledby="breakdown-title">
+        <div class="table-title"><h2 id="breakdown-title">jail 別の内訳</h2><span id="total"></span></div>
+        <table>
+          <thead><tr>
+            <th scope="col">jail 名</th><th scope="col">状態</th>
+            <th scope="col" class="amount">遮断数</th><th scope="col" class="share">構成比</th>
+          </tr></thead>
+          <tbody id="jail-list"><tr><td colspan="4" class="empty">稼働状況を確認しています。</td></tr></tbody>
+        </table>
+        <p class="explain">複数の jail で同じ IP アドレスを遮断している場合は、各 jail に1件ずつ加算します。</p>
+      </section>
+    </div>
+    <footer class="footer">
+      <span><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l4 2"/></svg>表示中は30秒ごとに自動更新</span>
+      <details><summary>表示の見方</summary>
+        <p>jail は Fail2ban の監視単位です。Fail2ban から応答があり、監視対象の jail をすべて確認できた場合に「稼働中」と表示します。実際の通信を遮断する試験は行いません。</p>
+        <p>件数は確認時点で遮断が続いているものです。構成比は jail 別の遮断数の合計に占める割合です。更新時には最長10秒前の集計を使います。</p>
+      </details>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+[Unit]
+Description=Local socket for the Caddy health summary
+
+[Socket]
+ListenStream=/run/caddy-status.sock
+SocketMode=0600
+SocketUser=@ACCOUNT@
+Backlog=64
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

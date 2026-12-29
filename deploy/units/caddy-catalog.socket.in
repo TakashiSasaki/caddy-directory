@@ -1,0 +1,17 @@
+[Unit]
+Description=Output-only catalog for the Caddy DNS and preview services
+
+[Socket]
+ListenStream=/run/caddy-directory/feed.sock
+DirectoryMode=0700
+SocketUser=root
+SocketGroup=root
+# Only the two read-only bind mounts in private service namespaces can
+# traverse the root-only parent. The protocol has no request parameters.
+SocketMode=0666
+Service=caddy-status.service
+Backlog=32
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

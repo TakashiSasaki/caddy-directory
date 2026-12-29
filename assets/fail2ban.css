@@ -1,0 +1,102 @@
+#fail2ban .heading {margin-block:31px 21px}
+#fail2ban h2 {font-size:18px;font-weight:680}
+.jail-grid {display:grid;grid-template-columns:minmax(280px,.84fr) minmax(0,2.16fr);gap:var(--gap);align-items:start}
+.jail-grid .panel {padding:var(--pad)}
+.ban-summary {align-self:stretch;display:flex;flex-direction:column;justify-content:space-between}
+#fail2ban .primary-count h2 {font-size:15px;display:flex;align-items:center;gap:10px}
+.primary-count h2 svg {color:var(--accent);height:24px;width:24px}
+.big-value {display:flex;gap:9px;align-items:baseline;margin-block:18px 4px}
+.big-value strong {font-size:clamp(40px,4.9vw,62px);letter-spacing:-.04em;font-weight:670;line-height:1.2}
+.big-value span {font-size:17px;color:var(--muted);font-weight:540}
+.jail-grid .explain {font-size:13px;line-height:1.75;color:var(--muted)}
+.ban-summary dl {margin:24px 0 0;border-top:1px solid var(--line);padding-top:11px}
+.ban-summary dl div,.table-title,.footer,.footer>span,.proportion {display:flex;align-items:center;justify-content:space-between}
+.ban-summary dl div {padding:8px 0}
+.ban-summary dt {color:var(--muted);font-size:14px;font-weight:520}
+.ban-summary dd {font-size:22px;font-weight:660;line-height:1.35;margin:0}
+.table-title {margin-bottom:18px;gap:10px}
+#total {font-size:14px;color:var(--muted)}
+#total b {color:var(--ink);font-size:16px}
+.jail-detail table {width:100%;border-spacing:0;line-height:1.5}
+.jail-detail th,.jail-detail td {text-align:left;padding:14px 9px;border-bottom:1px solid var(--grid)}
+.jail-detail tr>:first-child {padding-left:4px}
+.jail-detail tr>:last-child {padding-right:4px}
+.jail-detail thead th {padding-block:9px 10px;color:var(--muted);font-size:13px;font-weight:550}
+.jail-detail tbody th {font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.jail-detail .amount {text-align:right;white-space:nowrap}
+.jail-detail td.amount {font-size:17px;font-weight:650}
+.state {display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:13px;font-weight:570;white-space:nowrap}
+.state::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.state.absent {color:var(--warning)}
+.jail-detail .share {width:35%;padding-left:5%}
+.proportion {gap:8px;justify-content:flex-end;font-size:13px;color:var(--muted)}
+.proportion span {min-width:50px;text-align:right}
+.proportion progress {display:block;min-width:0;width:100%;height:8px;appearance:none;border:0;border-radius:9px;overflow:hidden;background:var(--grid);color:var(--green);accent-color:var(--green)}
+.proportion progress::-webkit-progress-bar {background:var(--grid)}
+.proportion progress::-webkit-progress-value {background:var(--green);border-radius:9px}
+.proportion progress::-moz-progress-bar {background:var(--green);border-radius:9px}
+.jail-detail td.empty {text-align:center;font-size:14px;padding:48px 12px;color:var(--muted)}
+.jail-detail .explain {margin-top:16px}
+.footer {align-items:baseline;gap:15px;margin:19px 2px 36px;font-size:13px;color:var(--muted)}
+.footer>span {gap:7px;flex-shrink:0}
+.footer>span svg {width:16px;height:16px}
+.footer summary {margin-left:auto;width:fit-content;cursor:pointer;color:var(--accent);font-weight:560}
+.footer p {max-width:640px;line-height:1.85;margin-top:9px}
+@media(max-width:950px) {
+  .jail-grid {grid-template-columns:1fr}
+  .ban-summary {display:grid;grid-template-columns:1fr 1fr;align-items:center}
+  .big-value {margin-block:7px 2px}
+  .ban-summary dl {margin:0;padding:2px 5px 2px 8%;border-top:0;border-left:1px solid var(--line)}
+  .ban-summary dl div {padding-block:6px}
+}
+@media(max-width:740px) {
+  #fail2ban .heading {margin:22px 0 15px;gap:13px}
+  #fail2ban h2 {font-size:17px}
+  .jail-detail .share {padding-left:3%;width:31%}
+  .jail-detail th,.jail-detail td {padding:13px 6px}
+  .ban-summary dl div {padding-block:5px}
+  .footer {flex-wrap:wrap}
+}
+@media(max-width:580px) {
+  .ban-summary {grid-template-columns:1.18fr 1fr}
+  #fail2ban .primary-count h2 {font-size:13px;gap:5px}
+  .primary-count h2 svg {height:18px;width:18px}
+  .big-value strong {font-size:34px}
+  .big-value span {font-size:14px}
+  .primary-count .explain {font-size:11px;max-width:94%}
+  .ban-summary dl {padding:0 0 0 12px}
+  .ban-summary dt {font-size:12px}
+  .ban-summary dd {font-size:18px}
+  .jail-detail thead th {font-size:12px}
+  .jail-detail tbody th {font-size:14px}
+  .jail-detail .share {width:17%;text-align:right;padding-left:7px}
+  .proportion progress {display:none}
+  .proportion span {min-width:0}
+  .proportion,.state {font-size:12px}
+  .jail-detail .explain {font-size:12px}
+  .table-title {margin-bottom:12px}
+  .footer {font-size:12px;gap:9px}
+  .footer summary {margin-left:0}
+}
+@media(max-width:445px) {
+  .jail-detail tr>:first-child {padding-left:0}
+  .jail-detail tr>:last-child {padding-right:0}
+  .jail-detail th,.jail-detail td {padding-inline:4px}
+  .jail-detail .share {padding-left:4px}
+  .jail-detail td.amount {font-size:15px}
+  .jail-detail tbody th {font-size:13px}
+  .state {gap:4px}
+  .state::before {width:6px;height:6px}
+  .ban-summary dl div {display:block}
+  .ban-summary dd {font-size:18px}
+}
+@media(max-width:370px) {
+  .jail-detail .share {display:none}
+  .jail-detail td.amount {padding-right:0}
+  .jail-detail .state {font-size:11px}
+  .primary-count h2 svg {display:none}
+  .ban-summary dt {font-size:11px}
+  .jail-grid .panel {padding:12px}
+  .big-value strong {font-size:29px}
+  #fail2ban h1 {font-size:21px}
+}

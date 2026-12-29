@@ -1,0 +1,46 @@
+[Unit]
+Requires=caddy-catalog.socket
+After=caddy-catalog.socket
+Description=Aggregate Caddy health and traffic on request
+Requires=caddy-status.socket
+After=caddy-status.socket
+
+[Service]
+LoadCredential=site.json:/etc/caddy-directory/site.json
+Type=exec
+User=@ACCOUNT@
+Group=@GROUP@
+Sockets=caddy-status.socket caddy-catalog.socket
+LoadCredential=pins.json:/etc/caddy-directory/pins.json
+ExecStart=/usr/bin/python3 -IBu /opt/caddy-directory/current/status/status.py
+LoadCredential=scope.json:/etc/caddy-directory/scope.json
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=@LOG_DIR@:/opt/caddy-status-logs
+InaccessiblePaths=@HIDE_DIRS@-/run/user -/run/dbus
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+SocketBindDeny=any
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+MemoryMax=192M
+TasksMax=24
+CPUQuota=100%
+Nice=8
+TimeoutStopSec=10s

@@ -1,0 +1,68 @@
+  <main class="wrap">
+    <div class="heading"><h1>リバースプロキシ一覧</h1><span id="count" role="status">$stats</span></div>
+    <p class="intro">公開ページの画像を選ぶと拡大できます。接続には認証や接続元の制限がある場合があります。</p>
+    <p id="discovery" aria-live="polite">$source　$stamp</p>
+    <section id="dns-panel" hidden aria-label="公開DNSの確認">
+      <div class="dns-top">
+        <div class="dns-summary" role="status">
+          <svg aria-hidden="true"><use href="#globe"/></svg>
+          <strong id="dns-total">公開DNSを確認中</strong>
+          <span id="dns-match"></span>
+          <span id="dns-checked"></span>
+        </div>
+        <div class="dns-controls">
+          <label><input id="only-issues" type="checkbox" disabled>要確認のみ<span id="issue-count"></span></label>
+          <button id="refresh-dns" type="button" disabled><svg aria-hidden="true"><use href="#refresh"/></svg><span>再確認</span></button>
+        </div>
+      </div>
+      <p id="dns-note" aria-live="polite">Google と Cloudflare で全ホストの A・AAAA レコードを照会しています。</p>
+    </section>
+    <noscript>DNSの照合結果は <a href="/dns.json">DNS情報のJSON</a> で確認できます。</noscript>
+    <div id="tools" hidden>
+      <label class="search"><svg aria-hidden="true"><use href="#search"/></svg><input type="search" id="q" aria-label="ホスト名・サービス名・パスで検索" placeholder="ホスト名・サービス名・パスで検索" autocomplete="off" spellcheck="false"></label>
+      <div class="filters" role="group" aria-label="転送先の種類">$filters</div>
+    </div>
+    <div class="directory">
+      <div class="labels" aria-hidden="true"><span>画面</span><span>ホスト名</span><span>転送先サービス</span><span>代表パス</span></div>
+      <div id="groups">
+$groups
+      </div>
+      <div id="empty" hidden>一致する転送先がありません。<button id="reset" type="button">条件をクリア</button></div>
+    </div>
+    <footer>
+      <div>「自動検出」は、稼働設定と公開トップページを照合して掲載したホストです。新しい設定は一覧を開いたときに確認します。</div>
+      <div>同じホストのパスが複数のサービスに分かれる場合は、転送先ごとに表示しています。稼働状況は各サービスでご確認ください。</div>
+      <div id="preview-note">公開トップページの画像は各ホストの最新1枚のみ保存します。撮影から24時間経過後の最初の閲覧時に更新します。</div>
+      <div id="storage"></div>
+    </footer>
+  </main>
+  <dialog id="dns-info" aria-labelledby="dns-title">
+    <div class="dialog-bar">
+      <h2 id="dns-title">DNSの詳細</h2>
+      <button id="close-dns" type="button" aria-label="DNSの詳細を閉じる"><svg aria-hidden="true"><use href="#close-icon"/></svg></button>
+    </div>
+    <strong id="dns-verdict"></strong>
+    <p id="dns-alias"></p>
+    <table aria-label="DNSサーバー別の応答">
+      <thead><tr><th scope="col">公開DNS</th><th scope="col">IPv4（A）</th><th scope="col">IPv6（AAAA）</th></tr></thead>
+      <tbody id="dns-rows"></tbody>
+    </table>
+    <p id="dns-time"></p>
+    <p id="dns-reference"></p>
+    <p>IPv4 または IPv6 の一方だけでも名前解決できます。DNSが一致しても、TLS・認証・アプリの稼働は別途確認が必要です。</p>
+  </dialog>
+  <dialog id="viewer" aria-labelledby="preview-title">
+    <div class="dialog-bar"><h2 id="preview-title" aria-live="polite"></h2><button id="close" type="button" aria-label="閉じる"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div>
+    <img id="large" alt="公開ページのスクリーンショット" width="640" height="360">
+    <div class="dialog-bar bottom">
+      <div id="pager">
+        <button id="prev" type="button" aria-label="前の画像" aria-keyshortcuts="ArrowLeft"><svg aria-hidden="true"><use href="#prev-icon"/></svg></button>
+        <span id="position"></span>
+        <button id="next" type="button" aria-label="次の画像" aria-keyshortcuts="ArrowRight"><svg aria-hidden="true"><use href="#next-icon"/></svg></button>
+      </div>
+      <span id="taken"></span>
+      <a id="open" rel="noreferrer">ページを開く<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
+  </dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>
